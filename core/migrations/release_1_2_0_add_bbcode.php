@@ -52,7 +52,7 @@ class release_1_2_0_add_bbcode extends migration
 
 			if ($row)
 			{
-				$bbcode_id = $row['max_bbcode_id'] + 1;
+				$bbcode_id = (int) $row['max_bbcode_id'] + 1;
 				// Make sure it is greater than the core BBCode ids...
 				if ($bbcode_id <= NUM_CORE_BBCODES)
 				{
