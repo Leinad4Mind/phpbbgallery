@@ -374,8 +374,8 @@ class manage
 					$row = $this->db->sql_fetchrow($result);
 					$this->db->sql_freeresult($result);
 
-					$album_data_sql['left_id'] = $row['right_id'] + 1;
-					$album_data_sql['right_id'] = $row['right_id'] + 2;
+					$album_data_sql['left_id'] = (int) $row['right_id'] + 1;
+					$album_data_sql['right_id'] = (int) $row['right_id'] + 2;
 				}
 				else
 				{
@@ -650,7 +650,7 @@ class manage
 			$row = $this->db->sql_fetchrow($result);
 			$this->db->sql_freeresult($result);
 
-			$diff = '+ ' . ($row['right_id'] - $from_data['left_id'] + 1);
+			$diff = '+ ' . ((int) $row['right_id'] - $from_data['left_id'] + 1);
 		}
 
 		$sql = 'UPDATE ' . $this->albums_table . " 
