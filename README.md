@@ -6,9 +6,9 @@
 
 © 2014 - 2025 - [Lucifer](https://www.anavaro.com)
 
-© 2019 - 2025 - [Leinad4Mind](https://leinad4mind.top/forum)
+© 2019 - 2026 - [Leinad4Mind](https://leinad4mind.top/forum)
 
-Welcome to phpBB Gallery version 3.3.x
+Welcome to phpBB Gallery version 3.4.x, for phpBB 3.3.
 
 This is direct port of [nickvergessen](https://github.com/nickvergessen)'s phpBB Gallery 1.1.6 for phpBB 3.0. As he has no time to support it or to port it, I have taken this on my self. The phpBB Gallery is very good project and I use it heavily. This is why I can't leave it and just wait for someone to port it or to create alternative.
 
@@ -44,28 +44,42 @@ Allows bulk import of images.
 Bunch of functions related to DB and file system maintenance. Allows you to purge albums, move pictures, clean orphaned images, albums and comments...
 
 
-## Current features (grabbed from 1.1.6 - To be reviewed)
+## What's new in 3.4.2
 
-### Configurations/Misc:
- - Filetypes: gif, jpg, jpeg, png & webp (new)
- - Imagesize: filesize, image-height, image-width
- - Resize images on upload
- - Global control about comment & rating system (dis-/enable)
- - Thumbnails: GD-version, quality and size
- - Images available in 3 sizes (thumbnail, medium, full)
- - Several options to thumbnail-displaying album.php: number of rows & columns, options to display (username, rating, comments, upload-time...)
- - RRC (recent-random-comment): display the recent images, random images and/or recent comments on the gallery/index.php with full ACP-Control
- - Sub-folder name adjustable (default: gallery/)
- - Search function (also available in the album) (page for Recent/Random/Top-Rated/Last comments/Own images)
- - Available in more languages: Bulgarian, Dutch, French, German and Russian
- - Available Addons: ACP Cleanup, ACP Import and EXIF
+3.4.2 is a bug fix release. It adds no new features and needs no new settings.
+
+ - Contests: while a contest runs, the uploader and rating of its entries stay hidden everywhere (album sorts, search, top rated, member searches), and ratings are only accepted between the rating start and the contest end. Edited contest dates are saved in the ACP.
+ - Privacy: search and the gallery index respect personal album access levels, search checks the search permission, and unapproved or hidden images stay out of the top rated list.
+ - Permissions: moving an image to a personal album needs the move permission, the gallery administrator permissions are listed in the ACP permission forms, and moderator notifications are only offered to gallery moderators.
+ - Hotlink protection matches the referrer host instead of any part of the URL.
+ - Deleting an album in the ACP or UCP also removes its comments, ratings, reports and subscriptions. Deleting a personal album clears the profile field and the newest album statistic.
+ - Uploads: guest names with multibyte characters are kept, the member is told the upload limit when too many files are picked, the description limit counts characters, too long image names are refused with a message, and stored images are held to the configured file size limit.
+ - ACP Import: ZIP entries with special characters in their names are imported, and refused entries are removed.
+ - Updating the image BBCode writes working links and refreshes posts that already use it.
+ - A missing image or album answers with a 404 page.
+ - Smaller fixes: the "Allow comments" personal setting is saved, the gallery log shows again after "Delete marked" is cancelled, and zero or negative images per page or image sizes are refused.
+
+## Features
+
+### Configuration:
+ - File types: gif, jpg, jpeg, png and webp, and ZIP archives on upload (ACP option)
+ - Limits for file size, image height and image width
+ - Resize images on upload, and rotate them when editing
+ - Comments and ratings can be turned on or off for the whole gallery
+ - Thumbnails: GD version, quality and size
+ - Images in 3 sizes: thumbnail, medium and full
+ - Album pages: images per page, default sort, and which details to show (username, rating, comments, upload time...)
+ - RRC (recent, random, comments): recent images, random images and recent comments on the gallery index, set up in the ACP
+ - Search, also limited to some albums, with pages for recent, random, top rated, last commented and your own images
+ - CAPTCHA for guests on upload and comments
+ - Languages: English, Bulgarian, Dutch, French, German, Italian, Russian and Spanish (the add-ons have no Dutch or Spanish yet)
+ - Add-ons: ACP Cleanup, ACP Import and EXIF
 
 ### Integration in phpBB:
- - Link to personal gallery on viewtopic (ACP-Option)
- - Number of user-images on viewtopic (ACP-Option)
- - Number of images on index (ACP-Option)
- - Recent/Random images in user-profile (with full ACP-Control)
- - BBcode to use gallery images in postings
+ - Gallery link in the navigation bar (ACP option)
+ - Number of gallery images in the board index statistics (ACP option)
+ - Number of images, link to the personal album, and recent or random images in the user profile (ACP options)
+ - `[image]` BBCode to show gallery images in posts
  - Available for prosilver styles
 
 ### Album / Permission-management:
@@ -82,24 +96,30 @@ Bunch of functions related to DB and file system maintenance. Allows you to purg
  - Personal galleries (upload by owner only), with subalbums and management through UCP
 
 ### Images / Comments:
- - Hotlink prevention: also with whitelist
- - Display exif-data
- - Watermark: with min-width and min-height, to avoid little images from being fully covered
- - Report function
- - Upload more images at once (Number settable in the ACP)
- - Full user-profile on comments
- - BBCodes, Custom-BBCodes and Smilies on comments & image-description
- - Notification (via notification only) on new images/comments/reports/approvals
- - Option to favorite images
- - Next/Previous link (with imagename and thumbnail)
- - Unread-markup of albums with new images
+ - Hotlink prevention, with a list of allowed domains
+ - EXIF data (with the EXIF add-on)
+ - Watermark, with a minimum image width and height so small images are not covered
+ - Report images
+ - Upload several images at once (number set in the ACP)
+ - Poster profile on comments: avatar, rank, posts, join date and signature
+ - BBCodes, custom BBCodes and smilies in comments and image descriptions
+ - Notifications for new images, comments, reports, images waiting for approval, and approved or refused images
+ - Watch albums and images
+ - Next/previous links, with the image name or a thumbnail (ACP option)
+ - Albums with new images are marked unread
+
+### Moderation:
+ - Approval queue, open and closed reports, and moderator action log, for the whole gallery or one album
+ - Approve, unapprove, lock, move, edit and delete images
 
 ### ACP:
- - Statistical overview
- - Resync-Options for several dynamic values
- - Reset rating for album
- - Mass-Import (With Addon)
- - CleanUp (With Addon): Ability to delete images/comments of deleted users (or set to anonymous/guest), and personal albums
+ - Statistics overview
+ - Resync options for counters and personal albums
+ - Reset the ratings of an album
+ - Gallery log
+ - Daily cron task that removes unfinished uploads
+ - Mass import (with the ACP Import add-on)
+ - Cleanup (with the ACP Cleanup add-on): delete the images and comments of deleted users (or give them to the guest user), remove personal albums without an owner or of chosen users, remove files without a database entry and images without a file, and prune images
 
 ### Contests:
  - First timeperiod: Upload only, ratings and comments are not allowed, upload-username is hidden
@@ -108,8 +128,10 @@ Bunch of functions related to DB and file system maintenance. Allows you to purg
 
 ### TODO
 
-Make plugins work again [Highslide JS](https://highslide.com/download.php), [Shadowbox](https://www.shadowbox-js.com/download.html) and [Lytebox](https://web.archive.org/web/20130430051404/http://lytebox.com) support (These scripts must be downloaded separately because of the license) or maybe remove and add new ones.
-Points Ext. Compatibility (Addon)
+ - Make the [Highslide JS](https://highslide.com/download.php), [Shadowbox](https://www.shadowbox-js.com/download.html) and [Lytebox](https://web.archive.org/web/20130430051404/http://lytebox.com) plugins work again (these scripts must be downloaded separately because of their licence), or replace them with new ones
+ - Link to the personal gallery and number of images in viewtopic (from 1.1.6, not ported yet)
+ - Favorite images (from 1.1.6, not ported yet)
+ - Points extension compatibility (add-on)
 
 ## Adding a new feature?
 
