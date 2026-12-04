@@ -14,9 +14,9 @@ This is direct port of [nickvergessen](https://github.com/nickvergessen)'s phpBB
 
 This project will include only base core code and functioning add-ons which will expand this code.
 
-## Known Issues
+## Database support
 
-MSSQL is not ok. I don't have a MSSQL instance to test different functions. If you want to use with MSSQL - we can debug and do stuff.
+MySQL, MariaDB, PostgreSQL and SQLite are tested on every push. MSSQL (SQL Server 2022) has been checked by hand: the unit tests pass and the extensions install, uninstall and create albums, but it is not part of the automated tests.
 
 ## Add ons
  - Exif
