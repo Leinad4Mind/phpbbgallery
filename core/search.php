@@ -146,6 +146,7 @@ class search
 
 			case 'mssql':
 			case 'mssql_odbc':
+			case 'mssqlnative':
 				$sql_order = 'NEWID()';
 			break;
 
