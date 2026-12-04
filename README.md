@@ -14,14 +14,6 @@ This is direct port of [nickvergessen](https://github.com/nickvergessen)'s phpBB
 
 This project will include only base core code and functioning add-ons which will expand this code.
 
-## Donate
-If you like this extension or just like my code - buy me a beer/coffee/license for PhpStorm :D
-
-[![paypal](https://www.paypalobjects.com/en_US/i/btn/btn_donateCC_LG.gif)](https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=3JQ8HDK6Y7A2N)
-
-- BTC: 12afvCTp1dRrQdHaavzthZ1dNWMoi8eyc8
-- ETH: 0x363abc8edf41ac89906b20e90cf7fdc71fe78cd5
-
 ## Known Issues
 
 MSSQL is not ok. I don't have a MSSQL instance to test different functions. If you want to use with MSSQL - we can debug and do stuff.
