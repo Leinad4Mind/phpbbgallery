@@ -36,6 +36,17 @@ Allows bulk import of images.
 Bunch of functions related to DB and file system maintenance. Allows you to purge albums, move pictures, clean orphaned images, albums and comments...
 
 
+## What's new in 3.4.3
+
+3.4.3 is a bug fix release. It adds no new features and needs no new settings.
+
+ - Search: a search by author with a wildcard and fewer letters than the minimum explains the minimum instead of failing.
+ - Permissions: the random images list only shows images of albums whose images the viewer may view, and only an image the member can open can be reported.
+ - Manage subscriptions only lists albums and images the member can still view.
+ - Uploads: when every file is refused the form stays on the first step, and a second step without images stores and sends nothing.
+ - Deleting a personal album empties the profile field, so posts and the profile no longer link to an album that does not exist.
+ - Contests: the random images of a member's profile, a search sorted by rating or user name and next/previous on the image page no longer reveal the entries of a running contest.
+
 ## What's new in 3.4.2
 
 3.4.2 is a bug fix release. It adds no new features and needs no new settings.
