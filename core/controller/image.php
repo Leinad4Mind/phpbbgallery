@@ -358,6 +358,11 @@ class image
 		{
 			$sort_dir = 'd';
 		}
+		// A running contest keeps its order and its uploaders hidden until the end.
+		if (!empty($this->data['image_contest']) && in_array($sort_key, array('ra', 'r', 'u'), true) && !$this->gallery_auth->acl_check('m_status', $album_id, $album_data['album_user_id']))
+		{
+			$sort_key = 't';
+		}
 		if (in_array($sort_key, array('r', 'ra'), true))
 		{
 			$sql_help_sort = ', image_id ' . (($sort_dir == 'd') ? 'ASC' : 'DESC');

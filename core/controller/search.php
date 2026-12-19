@@ -294,6 +294,11 @@ class search
 			$requested_album_ids = array_filter(array_map('intval', $search_album));
 			$search_album = empty($requested_album_ids) ? $view_album_ids : array_values(array_intersect($requested_album_ids, $view_album_ids));
 			$sql_where[] = $this->db->sql_in_set('i.image_album_id', $search_album, false, true);
+			// The rating and uploader order of a running contest stays hidden until its end.
+			if (in_array($sort_key, array('ra', 'r', 'u'), true))
+			{
+				$sql_where[] = 'i.image_contest = ' . (int) \phpbbgallery\core\block::NO_CONTEST;
+			}
 			$sql_where[] = 'i.image_status <> ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED;
 			$sql_where[] = 'i.image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
 			$sql_array['WHERE'] = implode(' and ', array_filter($sql_where));

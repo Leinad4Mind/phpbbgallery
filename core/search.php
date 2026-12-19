@@ -165,6 +165,11 @@ class search
 		if ($user > 0)
 		{
 			$sql .= ' and image_user_id = ' . (int) $user;
+			// A list of another member's images would name the uploaders of a running contest.
+			if ((int) $user !== (int) $this->user->data['user_id'])
+			{
+				$sql .= ' AND image_contest = ' . (int) \phpbbgallery\core\block::NO_CONTEST;
+			}
 		}
 		$exclude_albums = array();
 		if (!$this->gallery_config->get('rrc_gindex_pegas'))
