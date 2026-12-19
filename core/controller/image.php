@@ -1193,9 +1193,15 @@ class image
 		$image_backlink = $this->helper->route('phpbbgallery_core_image', array('image_id' => $image_id));
 		$album_backlink = $this->helper->route('phpbbgallery_core_album', array('album_id' => $image_data['image_album_id']));
 		$this->gallery_auth->load_user_permissions($this->user->data['user_id']);
-		if (!$this->gallery_auth->acl_check('i_report', $album_id, $album_data['album_user_id']) || ($image_data['image_user_id'] == $this->user->data['user_id']))
+		// Only an image the member can open on its own page can be reported.
+		$zebra_array = $this->gallery_auth->get_user_zebra($this->user->data['user_id']);
+		$may_view = $this->gallery_auth->acl_check('i_view', $album_id, $album_data['album_user_id'])
+			&& ($image_data['image_status'] != (int) \phpbbgallery\core\block::STATUS_ORPHAN)
+			&& ($this->gallery_auth->get_zebra_state($zebra_array, (int) $album_data['album_user_id'], (int) $album_id) >= (int) $album_data['album_auth_access'])
+			&& (($image_data['image_status'] != (int) \phpbbgallery\core\block::STATUS_UNAPPROVED) || $this->gallery_auth->acl_check('m_status', $album_id, $album_data['album_user_id']));
+		if (!$may_view || !$this->gallery_auth->acl_check('i_report', $album_id, $album_data['album_user_id']) || ($image_data['image_user_id'] == $this->user->data['user_id']))
 		{
-			$this->misc->not_authorised($image_backlink, '');
+			$this->misc->not_authorised($album_backlink, '');
 		}
 		add_form_key('gallery');
 		$submit = $this->request->variable('submit', false);
