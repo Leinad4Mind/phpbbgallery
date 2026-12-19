@@ -391,9 +391,13 @@ class upload
 					}
 				}
 
-				if (!$process->uploaded_files && empty($process->errors))
+				// When every file was refused, stay on the first step so the form keeps its file fields.
+				if (!$process->uploaded_files)
 				{
-					$process->new_error($this->language->lang('UPLOAD_NO_FILE'));
+					if (empty($process->errors))
+					{
+						$process->new_error($this->language->lang('UPLOAD_NO_FILE'));
+					}
 				}
 				else
 				{
@@ -513,6 +517,11 @@ class upload
 				$process->set_up($album_id, $upload_files_limit);
 				$process->set_rotating($this->request->variable('rotate', array(0)));
 				$process->get_images($upload_ids);
+				if (empty($process->images))
+				{
+					// Nothing to finish: no message and no notification about an upload that did not happen.
+					trigger_error($this->language->lang('UPLOAD_NO_FILE') . '<br /><br />' . sprintf($this->language->lang('CLICK_RETURN_ALBUM'), '<a href="' . $album_backlink . '">', '</a>'));
+				}
 				$image_names = $this->request->variable('image_name', array(''), true);
 				$process->set_names($image_names);
 				$process->set_descriptions($description_array);
