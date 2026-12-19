@@ -1052,6 +1052,9 @@ class main_module
 			trigger_error($message);
 		}
 
+		// Permissions and the access level of a personal album can change after a member subscribed.
+		$viewable_albums = array_diff($phpbb_ext_gallery_core_auth->acl_album_ids('i_view'), $phpbb_ext_gallery_core_auth->get_exclude_zebra());
+
 		// Subscribed albums
 		$sql_array = array(
 			'SELECT'		=> '*',
@@ -1068,7 +1071,8 @@ class main_module
 				),
 			),
 
-			'WHERE'			=> 'w.album_id <> 0 AND w.user_id = ' . (int) $user->data['user_id'],
+			'WHERE'			=> $db->sql_in_set('w.album_id', $viewable_albums, false, true) . '
+				AND w.album_id <> 0 AND w.user_id = ' . (int) $user->data['user_id'],
 		);
 		$sql = $db->sql_build_query('SELECT', $sql_array);
 		$result = $db->sql_query($sql);
@@ -1095,10 +1099,12 @@ class main_module
 		$images_per_page	= $phpbb_ext_gallery_config->get('items_per_page');
 		$total_images		= 0;
 
-		$sql = 'SELECT COUNT(image_id) as images
-			FROM ' . $watch_table . '
-			WHERE image_id <> 0
-				AND user_id = ' . (int) $user->data['user_id'];
+		$sql = 'SELECT COUNT(w.image_id) as images
+			FROM ' . $watch_table . ' w
+			INNER JOIN ' . $images_table . ' i
+				ON i.image_id = w.image_id
+			WHERE ' . $db->sql_in_set('i.image_album_id', $viewable_albums, false, true) . '
+				AND w.user_id = ' . (int) $user->data['user_id'];
 		$result = $db->sql_query($sql);
 		$total_images = (int) $db->sql_fetchfield('images');
 		$db->sql_freeresult($result);
@@ -1122,10 +1128,12 @@ class main_module
 				),
 			),
 
-			'WHERE'			=> 'w.image_id <> 0 AND w.user_id = ' . (int) $user->data['user_id'],
+			'WHERE'			=> $db->sql_in_set('i.image_album_id', $viewable_albums, false, true) . '
+				AND w.image_id <> 0 AND w.user_id = ' . (int) $user->data['user_id'],
 		);
 		$sql = $db->sql_build_query('SELECT', $sql_array);
-		$result = $db->sql_query($sql, $images_per_page, $start);
+		// sql_query() takes a cache time, not a limit: the list was cached and never paginated.
+		$result = $db->sql_query_limit($sql, $images_per_page, $start);
 		while ($row = $db->sql_fetchrow($result))
 		{
 			$template->assign_block_vars('image_row', array(
