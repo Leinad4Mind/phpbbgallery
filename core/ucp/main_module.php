@@ -837,7 +837,8 @@ class main_module
 					'personal_album_id'		=> 0,
 				));
 				$phpbb_container->get('profilefields.manager')->update_profile_field_data((int) $user->data['user_id'], array(
-					'pf_gallery_palbum'	=> 0,
+					// An empty value hides the field; "0" would link the posts and the profile to /gallery/album/0.
+					'pf_gallery_palbum'	=> '',
 				));
 
 				$phpbb_ext_gallery_config->dec('num_pegas', 1);
