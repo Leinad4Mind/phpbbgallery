@@ -258,12 +258,14 @@ class index
 		$this->display->album_mode = 'personal';
 		$this->display->display_albums('personal', $this->config['load_moderators']);
 
+		$first_char = $this->display->get_personal_initial();
 		$this->pagination->generate_template_pagination(array(
 			'routes' => array(
 				'phpbbgallery_core_personal',
-				'phpbbgallery_core_personal_page',),
-				'params' => array()), 'pagination', 'page', $this->display->albums_total, $this->display->album_limit, $this->display->album_start
-		);
+				'phpbbgallery_core_personal_page',
+			),
+			'params' => $first_char ? array('first_char' => $first_char) : array(),
+		), 'pagination', 'page', $this->display->albums_total, $this->display->album_limit, $this->display->album_start);
 
 		$this->template->assign_vars(array(
 			'TOTAL_ALBUMS'	=> $this->language->lang('TOTAL_PEGAS_SHORT_SPRINTF', $this->display->albums_total),
@@ -274,7 +276,6 @@ class index
 			$this->assign_dropdown_links('phpbbgallery_core_personal');
 		}
 
-		$first_char = $this->request->variable('first_char', '');
 		$s_char_options = '<option value=""' . ((!$first_char) ? ' selected="selected"' : '') . '>' . $this->user->lang('ALL') . '</option>';
 		// Loop the ASCII: a-z
 		for ($i = 97; $i < 123; $i++)

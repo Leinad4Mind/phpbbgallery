@@ -370,6 +370,79 @@ class album
 	}
 
 	/**
+	 * Serialize publication and moderation on the same album across DBAL drivers.
+	 * The caller must take this lock before its first read in the transaction.
+	 */
+	public function lock_image_count($album_id)
+	{
+		return $this->db->get_transaction() && $this->db->sql_query('UPDATE ' . $this->albums_table . '
+			SET album_images = album_images WHERE album_id = ' . (int) $album_id);
+	}
+
+	/** Pending photos reserve an upload slot, but approval consumes a visible slot. */
+	public function lock_publication_slots($album_id, $upload = false)
+	{
+		if (!$this->lock_image_count($album_id))
+		{
+			return false;
+		}
+
+		$result = $this->db->sql_query('SELECT album_user_id FROM ' . $this->albums_table . ' WHERE album_id = ' . (int) $album_id);
+		if (!$result)
+		{
+			return false;
+		}
+		$album = $this->db->sql_fetchrow($result);
+		$this->db->sql_freeresult($result);
+		if (!$album)
+		{
+			return false;
+		}
+
+		$limit = (int) $this->gallery_config->get('album_images');
+		$slots = PHP_INT_MAX;
+		$condition = 'image_album_id = ' . (int) $album_id . '
+			AND image_status <> ' . (int) $this->block->get_image_status_orphan();
+		if ($limit >= 0)
+		{
+			if (!$upload)
+			{
+				$condition .= ' AND image_status <> ' . (int) $this->block->get_image_status_unapproved();
+			}
+			$used = $this->count_slots($condition);
+			if ($used === false)
+			{
+				return false;
+			}
+			$slots = $limit - $used;
+		}
+
+		if ($upload && !$this->gallery_auth->acl_check('i_unlimited', $album_id, $album['album_user_id']))
+		{
+			$limit = (int) $this->gallery_auth->acl_check('i_count', $album_id, $album['album_user_id']);
+			$used = $this->count_slots($condition . ' AND image_user_id = ' . (int) $this->user->data['user_id']);
+			if ($used === false)
+			{
+				return false;
+			}
+			$slots = min($slots, $limit - $used);
+		}
+		return max(0, $slots);
+	}
+
+	private function count_slots($condition)
+	{
+		$result = $this->db->sql_query('SELECT COUNT(image_id) AS used_slots FROM ' . $this->images_table . ' WHERE ' . $condition);
+		if (!$result)
+		{
+			return false;
+		}
+		$count = (int) $this->db->sql_fetchfield('used_slots');
+		$this->db->sql_freeresult($result);
+		return $count;
+	}
+
+	/**
 	 * Update album information
 	 * Resets the following columns with the correct value:
 	 * - album_images, _real
@@ -507,6 +580,96 @@ class album
 		$this->gallery_cache->destroy('sql', $this->albums_table);
 
 		return $personal_album_id;
+	}
+
+	/**
+	 * Refresh the gallery index after personal albums are removed or resynchronised.
+	 * Only a member's root album counts as a personal gallery.
+	 *
+	 * @return bool False if the caller must abort its transaction.
+	 */
+	public function resync_personals()
+	{
+		// Deletion already owns the transaction. An ACP recount runs on its own.
+		$own_transaction = !$this->db->get_transaction();
+		$changed_error_mode = empty($this->db->return_on_error);
+		if ($changed_error_mode)
+		{
+			$this->db->sql_return_on_error(true);
+		}
+		try
+		{
+			if ($own_transaction && !$this->db->sql_transaction('begin'))
+			{
+				return false;
+			}
+
+			$from = ' FROM ' . $this->albums_table . ' a, ' . USERS_TABLE . ' u
+				WHERE a.album_user_id = u.user_id
+					AND a.album_user_id <> ' . (int) \phpbbgallery\core\block::PUBLIC_ALBUM . '
+					AND a.parent_id = 0';
+
+			$result = $this->db->sql_query('SELECT COUNT(*) AS num_pegas' . $from);
+			if (!$result)
+			{
+				return false;
+			}
+			$count = $this->db->sql_fetchfield('num_pegas');
+			$this->db->sql_freeresult($result);
+			if ($count === false)
+			{
+				return false;
+			}
+
+			$sql = 'SELECT a.album_id, u.user_id, u.username, u.user_colour' . $from . '
+				ORDER BY a.album_id DESC';
+			$result = $this->db->sql_query_limit($sql, 1);
+			if (!$result)
+			{
+				return false;
+			}
+			$newest = $this->db->sql_fetchrow($result);
+			$this->db->sql_freeresult($result);
+			if ((bool) $count !== (bool) $newest)
+			{
+				return false;
+			}
+
+			$settings = array(
+				'num_pegas'				=> (int) $count,
+				'newest_pega_user_id'	=> $newest['user_id'] ?? 0,
+				'newest_pega_username'	=> $newest['username'] ?? '',
+				'newest_pega_user_colour'	=> $newest['user_colour'] ?? '',
+				'newest_pega_album_id'	=> $newest['album_id'] ?? 0,
+			);
+			foreach ($settings as $key => $value)
+			{
+				$this->gallery_config->set($key, $value);
+				// DBAL rolls back on SQL errors. Never write the rest in autocommit.
+				if (!$this->db->get_transaction())
+				{
+					return false;
+				}
+			}
+			return !$own_transaction || $this->db->sql_transaction('commit');
+		}
+		finally
+		{
+			try
+			{
+				if ($own_transaction && $this->db->get_transaction())
+				{
+					$this->db->sql_transaction('rollback');
+				}
+			}
+			finally
+			{
+				if ($changed_error_mode)
+				{
+					$this->db->sql_return_on_error(false);
+				}
+			}
+		}
 	}
 
 	/**

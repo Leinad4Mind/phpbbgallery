@@ -163,9 +163,8 @@ class upload
 		}
 		if ($album_data['album_type'] == (int) \phpbbgallery\core\block::TYPE_CONTEST)
 		{
-			$contest = array();
 			$contest = $this->contest->get_contest($album_id, 'album');
-			if ($contest['contest_start'] + $contest['contest_rating'] <= time())
+			if (!$this->contest->is_step('upload', $contest))
 			{
 				$this->misc->not_authorised($album_backlink, $album_loginlink, 'LOGIN_EXPLAIN_UPLOAD');
 			}
@@ -184,6 +183,12 @@ class upload
 		{
 			$mode = 'upload';
 		}
+
+		// The global switch hides comments without changing each photo's preference.
+		$member_control = (bool) $this->gallery_config->get('comment_user_control');
+		$can_choose_comments = $member_control && $this->gallery_config->get('allow_comments');
+		$default_comments = !$member_control || $this->gallery_user->get_data('user_allow_comments');
+
 		// So let's see if we have AJAX and use jQuery shit.
 		// We are going to use ajax upload only for registered users.
 		// Anons should suffer.
@@ -193,45 +198,18 @@ class upload
 			{
 				trigger_error('FORM_INVALID');
 			}
-			// So we use ajax request to upload (so we are going to copy some functions from other upload
-			// Upload Quota Check
-			// 1. Check album-configuration Quota
-			if (($this->gallery_config->get('album_images') >= 0) && ($album_data['album_images'] >= $this->gallery_config->get('album_images')))
-			{
-				//@todo: Add return link
-				trigger_error('ALBUM_REACHED_QUOTA');
-			}
-
-			// 2. Check user-limit, if he is not allowed to go unlimited
-			if (!$this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id']))
-			{
-				$sql = 'SELECT COUNT(image_id) count
-					FROM ' . $this->images_table . '
-					WHERE image_user_id = ' . (int) $this->user->data['user_id'] . '
-						AND image_status <> ' . (int) $this->block->get_image_status_orphan() . '
-						AND image_album_id = ' . (int) $album_id;
-				$result = $this->db->sql_query($sql);
-				$own_images = (int) $this->db->sql_fetchfield('count');
-				$this->db->sql_freeresult($result);
-				if ($own_images >= $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']))
-				{
-					//@todo: Add return link
-					trigger_error($this->language->lang('USER_REACHED_QUOTA', $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id'])));
-				}
-			}
-
-			$upload_files_limit = ($this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id'])) ? $this->gallery_config->get('num_uploads') : min(($this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']) - $own_images), $this->gallery_config->get('num_uploads'));
+			$upload_files_limit = $this->remaining_slots($album_id, $album_data);
 			$process = $this->gallery_upload;
 			$process->set_up($album_id, $upload_files_limit);
 			$process->set_username($this->user->data['username']);
-			$process->set_allow_comments(1);
+			$process->set_allow_comments($default_comments);
 			$process->upload_file(1);
-			if (!empty($process->errors))
+			if (!$process->images)
 			{
 				return new \Symfony\Component\HttpFoundation\JsonResponse(array(
 					'files'	=> array(
 						array(
-							'error'	=> implode(',', $process->errors)
+							'error'	=> $process->errors ? implode(',', $process->errors) : $this->language->lang('UPLOAD_NO_FILE')
 						)
 					)
 				));
@@ -241,49 +219,24 @@ class upload
 			$image_names = array();
 			foreach ($process->images as $ID)
 			{
-				$image_names[] = $process->image_data[$ID]['image_name'];
+				// SQL may return the drafts in a different order from the upload.
+				$image_names[$process->array_id2row[$ID]] = $process->image_data[$ID]['image_name'];
 			}
 			$process->set_names($image_names);
 
-			$success = true;
-			foreach ($process->images as $image_id)
-			{
-				$success = $success && $process->update_image($image_id, !$this->auth->acl_check('i_approve', $album_id, $album_data['album_user_id']), $album_data['album_contest']);
-				if ($this->gallery_user->get_data('watch_own'))
-				{
-					$this->gallery_notification->add($image_id);
-				}
-			}
+			$approved = $this->auth->acl_check('i_approve', $album_id, $album_data['album_user_id']);
+			$saved = $this->finish_upload($album_id, $approved, $album_data['album_contest']);
 
-			if ($this->auth->acl_check('i_approve', $album_id, $album_data['album_user_id']))
+			// Quick uploads have no second form. Clean up only unclaimed files from this request.
+			$failed = array_diff($process->images, $saved);
+			if ($failed && !$this->image->delete_orphans($failed))
 			{
-				//$this->notification_helper->notify_album($album_id, $this->user->data['user_id']);
-				$data = array(
-					'targets'	=> array($this->user->data['user_id']),
-					'album_id'	=> $album_id,
-					'last_image'	=> end($process->images),
-				);
-				$this->notification_helper->new_image($data);
+				$process->new_error($this->language->lang('NO_WRITE_ACCESS'));
 			}
-			else
+			$photos = array();
+			foreach ($saved as $ID)
 			{
-				$target = array(
-					'album_id'	=>	$album_id,
-					'last_image'	=> end($process->images),
-					'uploader'		=> $this->user->data['user_id'],
-				);
-				$this->notification_helper->notify('approval', $target);
-			}
-			// ToDo - notifications!!!
-			//$phpbb_gallery_notification->send_notification('album', $album_id, $image_names[0]);
-			$this->image->handle_counter($process->images, true);
-			$this->album->update_info($album_id);
-
-			// So if all is fine let's prepare response
-			$response = array();
-			foreach ($process->images as $ID)
-			{
-				$response[] = array(
+				$photos[$ID] = array(
 					'url' => $this->helper->route('phpbbgallery_core_image', array('image_id' => $ID)),
 					'thumbnail'	=> $this->helper->route('phpbbgallery_core_image_file_mini', array('image_id' => $ID)),
 					'name'	=> $process->image_data[$ID]['image_name'],
@@ -294,38 +247,13 @@ class upload
 				);
 			}
 			return new \Symfony\Component\HttpFoundation\JsonResponse(array(
-				'files'	=> $response
+				'files'	=> $process->quick_results($photos)
 			));
 
 		}
 		if ($mode == 'upload')
 		{
-			// Upload Quota Check
-			// 1. Check album-configuration Quota
-			if (($this->gallery_config->get('album_images') >= 0) && ($album_data['album_images'] >= $this->gallery_config->get('album_images')))
-			{
-				//@todo: Add return link
-				trigger_error('ALBUM_REACHED_QUOTA');
-			}
-
-			// 2. Check user-limit, if he is not allowed to go unlimited
-			if (!$this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id']))
-			{
-				$sql = 'SELECT COUNT(image_id) count
-					FROM ' . $this->images_table . '
-					WHERE image_user_id = ' . (int) $this->user->data['user_id'] . '
-						AND image_status <> ' . (int) $this->block->get_image_status_orphan() . '
-						AND image_album_id = ' . (int) $album_id;
-				$result = $this->db->sql_query($sql);
-				$own_images = (int) $this->db->sql_fetchfield('count');
-				$this->db->sql_freeresult($result);
-				if ($own_images >= $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']))
-				{
-					//@todo: Add return link
-					trigger_error($this->language->lang('USER_REACHED_QUOTA', $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id'])));
-				}
-			}
-
+			$upload_files_limit = $this->remaining_slots($album_id, $album_data);
 			if ($this->misc->display_captcha('upload'))
 			{
 				$captcha = $this->phpbb_container->get('captcha.factory')->get_instance($this->config['captcha_plugin']);
@@ -338,7 +266,6 @@ class upload
 
 			}
 
-			$upload_files_limit = ($this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id'])) ? $this->gallery_config->get('num_uploads') : min(($this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']) - $own_images), $this->gallery_config->get('num_uploads'));
 			$process = $this->gallery_upload;
 			$process->set_up($album_id, $upload_files_limit);
 			if ($submit)
@@ -348,7 +275,7 @@ class upload
 					trigger_error('FORM_INVALID');
 				}
 				//$process->set_rotating($this->request->variable('rotate', array(0)));
-				$process->set_allow_comments($this->request->variable('allow_comments', false));
+				$process->set_allow_comments($can_choose_comments ? $this->request->variable('allow_comments', false) : $default_comments);
 
 				if ($this->misc->display_captcha('upload'))
 				{
@@ -380,7 +307,7 @@ class upload
 				if (empty($process->errors))
 				{
 					$files = $this->request->variable('files', array('name'=> array('' => ''), 'type' => array('' => ''), 'tmp_name' => array('' => ''), 'error' =>  array('' => ''), 'size' => array('' => '')), true, \phpbb\request\request_interface::FILES);
-					$count = count($files['name']);
+					$count = count(array_filter($files['name'], 'strlen'));
 					if ($count <= $upload_files_limit)
 					{
 						$process->upload_file($count);
@@ -416,6 +343,9 @@ class upload
 
 			if ($mode == 'upload')
 			{
+				// The browser can submit only as many file inputs as PHP accepts.
+				// Keep the full allowance for images inside a single ZIP.
+				$input_limit = min($upload_files_limit, (int) $this->phpbb_container->get('php_ini')->getNumeric('max_file_uploads'));
 				$this->template->assign_vars(array(
 					'ERROR'					=> $error,
 					'S_MAX_FILESIZE'		=> get_formatted_filesize($this->gallery_config->get('max_filesize')),
@@ -424,11 +354,12 @@ class upload
 					'S_ALLOWED_FILETYPES'	=> implode(', ', $process->get_allowed_types(true)),
 					'S_ALBUM_ACTION'		=>  $this->helper->route('phpbbgallery_core_album_upload', array('album_id' => $album_id)),
 					'S_UPLOAD'				=> true,
+					'GALLERY_UPLOAD_USERNAME' => $username ?? '',
 					'S_ALLOW_ROTATE'		=> ($this->gallery_config->get('allow_rotate') && function_exists('imagerotate')),
-					'S_UPLOAD_LIMIT'		=> $upload_files_limit,
-					'S_COMMENTS_ENABLED'	=> $this->gallery_config->get('allow_comments') && $this->gallery_config->get('comment_user_control'),
-					'S_ALLOW_COMMENTS'		=> true,
-					'L_ALLOW_COMMENTS'		=> $this->language->lang('ALLOW_COMMENTS_ARY', $upload_files_limit),
+					'S_UPLOAD_LIMIT'		=> $input_limit,
+					'S_COMMENTS_ENABLED'	=> $can_choose_comments,
+					'S_ALLOW_COMMENTS'		=> $default_comments,
+					'L_ALLOW_COMMENTS'		=> $this->language->lang('ALLOW_COMMENTS_ARY', $input_limit),
 				));
 
 				// The quick upload will work only for registered users!
@@ -476,31 +407,7 @@ class upload
 		{
 			if ($submit)
 			{
-				// Upload Quota Check
-				// 1. Check album-configuration Quota
-				if (($this->gallery_config->get('album_images') >= 0) && ($album_data['album_images'] >= $this->gallery_config->get('album_images')))
-				{
-					//@todo: Add return link
-					trigger_error('ALBUM_REACHED_QUOTA');
-				}
-
-				// 2. Check user-limit, if he is not allowed to go unlimited
-				if (!$this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id']))
-				{
-					$sql = 'SELECT COUNT(image_id) count
-						FROM ' . $this->images_table . '
-						WHERE image_user_id = ' . (int) $this->user->data['user_id'] . '
-							AND image_status <> ' . (int) $this->block->get_image_status_orphan() . '
-							AND image_album_id = ' . (int) $album_id;
-					$result = $this->db->sql_query($sql);
-					$own_images = (int) $this->db->sql_fetchfield('count');
-					$this->db->sql_freeresult($result);
-					if ($own_images >= $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']))
-					{
-						//@todo: Add return link
-						trigger_error($this->language->lang('USER_REACHED_QUOTA', $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id'])));
-					}
-				}
+				$upload_files_limit = $this->remaining_slots($album_id, $album_data, true);
 				$description_array = $this->request->variable('message', array(''), true);
 				foreach ($description_array as $var)
 				{
@@ -509,7 +416,6 @@ class upload
 						trigger_error($this->language->lang('DESC_TOO_LONG'));
 					}
 				}
-				$upload_files_limit = ($this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id'])) ? $this->gallery_config->get('num_uploads') : min(($this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']) - $own_images), $this->gallery_config->get('num_uploads'));
 
 				$upload_ids = $this->request->variable('upload_ids', array(''));
 
@@ -528,51 +434,34 @@ class upload
 				$process->set_image_num($this->request->variable('image_num', 0));
 				$process->use_same_name($this->request->variable('same_name', false));
 
-				$success = true;
-				foreach ($process->images as $image_id)
+				$approved = $this->auth->acl_check('i_approve', $album_id, $album_data['album_user_id']);
+				$saved = $this->finish_upload($album_id, $approved, $album_data['album_contest']);
+				$error = implode('<br />', $process->errors);
+				$process->images = array_diff($process->images, $saved);
+				if ($process->images)
 				{
-					$success = $success && $process->update_image($image_id, !$this->auth->acl_check('i_approve', $album_id, $album_data['album_user_id']), $album_data['album_contest']);
-					if ($this->gallery_user->get_data('watch_own'))
+					// A second request may already have published a failed claim.
+					// Only offer genuine pending rows, with the submitted form values.
+					$submitted = $process->image_data;
+					$process->get_images($process->generate_hidden_fields());
+					$process->image_data = array_intersect_key($submitted, $process->image_data);
+					if (!$saved && !$process->images)
 					{
-						$this->gallery_notification->add($image_id);
+						trigger_error('UPLOAD_NO_FILE');
 					}
 				}
-
-				$message = '';
-				$error = implode('<br />', $process->errors);
-				if ($this->auth->acl_check('i_approve', $album_id, $album_data['album_user_id']))
+				if ($saved)
 				{
-					$message .= (!$error) ? $this->language->lang('ALBUM_UPLOAD_SUCCESSFUL') : $this->language->lang('ALBUM_UPLOAD_SUCCESSFUL_ERROR', $error);
-					$meta_refresh_time = ($success) ? 3 : 20;
-					//$this->notification_helper->notify_album($album_id, $this->user->data['user_id']);
-					$data = array(
-						'targets'	=> array($this->user->data['user_id']),
-						'album_id'	=> (int) $album_id,
-						'last_image'	=> end($process->images),
-					);
-					$this->notification_helper->new_image($data);
+					$key = $approved ? 'ALBUM_UPLOAD_SUCCESSFUL' : 'ALBUM_UPLOAD_NEED_APPROVAL';
+					$message = $error ? $this->language->lang($key . '_ERROR', $error) : $this->language->lang($key);
+					if (empty($process->images))
+					{
+						$message .= '<br /><br />' . sprintf($this->language->lang('CLICK_RETURN_ALBUM'), '<a href="' . $album_backlink . '">', '</a>');
+						$this->url->meta_refresh($approved ? 3 : 20, $album_backlink);
+						trigger_error($message);
+					}
+					$error = $message;
 				}
-				else
-				{
-					$target = array(
-						'album_id'	=>	(int) $album_id,
-						'last_image'	=> end($process->images),
-						'uploader'		=> $this->user->data['user_id'],
-					);
-					$this->notification_helper->notify('approval', $target);
-					$message .= (!$error) ? $this->language->lang('ALBUM_UPLOAD_NEED_APPROVAL') : $this->language->lang('ALBUM_UPLOAD_NEED_APPROVAL_ERROR', $error);
-					$meta_refresh_time = 20;
-				}
-				$message .= '<br /><br />' . sprintf($this->language->lang('CLICK_RETURN_ALBUM'), '<a href="' . $album_backlink . '">', '</a>');
-
-				// ToDo - notifications!!!
-				//$phpbb_gallery_notification->send_notification('album', $album_id, $image_names[0]);
-
-				$this->image->handle_counter($process->images, true);
-				$this->album->update_info($album_id);
-
-				$this->url->meta_refresh($meta_refresh_time, $album_backlink);
-				trigger_error($message);
 			}
 
 			$num_images = 0;
@@ -583,6 +472,7 @@ class upload
 					'U_IMAGE'		=> $this->image->generate_link('thumbnail', 'plugin', $image_id, $data['image_name'], $album_id),
 					'IMAGE_NAME'	=> $data['image_name'],
 					'IMAGE_DESC'	=> $data['image_desc'],
+					'ROTATION'		=> $data['rotation'] ?? 0,
 				));
 				$num_images++;
 			}
@@ -597,7 +487,8 @@ class upload
 				'S_UPLOAD_EDIT'		=> true,
 				'S_ALLOW_ROTATE'	=> $s_can_rotate,
 				'S_ALBUM_ACTION'		=>  $this->helper->route('phpbbgallery_core_album_upload', array('album_id' => $album_id)),
-				'S_USERNAME'		=> (!$this->user->data['is_registered']) ? $username : '',
+				// The first step already validated and stored the guest name. phpBB sets S_USERNAME itself.
+				'GALLERY_UPLOAD_USERNAME' => reset($process->image_data)['image_username'] ?? '',
 				'NUM_IMAGES'		=> $num_images,
 				'COLOUR_ROWSPAN'	=> ($s_can_rotate) ? $num_images * 3 : $num_images * 2,
 
@@ -606,6 +497,98 @@ class upload
 			));
 		}
 		return $this->helper->render('gallery/posting_body.html', $page_title);
+	}
+
+	/** Recheck the remaining album and member allowances on both upload steps. */
+	private function remaining_slots($album_id, $album_data, $retry = false)
+	{
+		$limit = (int) $this->gallery_config->get('num_uploads');
+		// Zero disables only the per-upload limit. Album and member quotas still apply.
+		if ($limit === 0)
+		{
+			$limit = PHP_INT_MAX;
+		}
+		$album_limit = (int) $this->gallery_config->get('album_images');
+		if ($album_limit >= 0)
+		{
+			if (!$retry && $album_data['album_images_real'] >= $album_limit)
+			{
+				trigger_error('ALBUM_REACHED_QUOTA');
+			}
+			$limit = min($limit, $album_limit - $album_data['album_images_real']);
+		}
+		if (!$this->auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id']))
+		{
+			$sql = 'SELECT COUNT(image_id) count
+				FROM ' . $this->images_table . '
+				WHERE image_user_id = ' . (int) $this->user->data['user_id'] . '
+					AND image_status <> ' . (int) $this->block->get_image_status_orphan() . '
+					AND image_album_id = ' . (int) $album_id;
+			$result = $this->db->sql_query($sql);
+			$own_images = (int) $this->db->sql_fetchfield('count');
+			$this->db->sql_freeresult($result);
+			$member_limit = (int) $this->auth->acl_check('i_count', $album_id, $album_data['album_user_id']);
+			if (!$retry && $own_images >= $member_limit)
+			{
+				trigger_error($this->language->lang('USER_REACHED_QUOTA', $member_limit));
+			}
+			$limit = min($limit, $member_limit - $own_images);
+		}
+		if (!$retry && $limit <= 0)
+		{
+			trigger_error('QUOTA_REACHED');
+		}
+		return max(0, $limit);
+	}
+
+	/**
+	 * Finish each image independently. Only completed uploads count or trigger notifications.
+	 */
+	private function finish_upload($album_id, $approved, $contest)
+	{
+		$process = $this->gallery_upload;
+		$saved = array();
+		foreach ($process->images as $image_id)
+		{
+			if ($process->update_image($image_id, !$approved, $contest))
+			{
+				$saved[] = $image_id;
+			}
+			else
+			{
+				// Preserve the submitted values on the retry form without writing them to the database.
+				$process->image_data[$image_id]['image_name'] = $process->get_name();
+				$process->image_data[$image_id]['image_desc'] = $process->get_description();
+				$angle = $process->get_rotating();
+				$process->image_data[$image_id]['rotation'] = in_array($angle, array(90, 180, 270), true) ? $angle : 0;
+			}
+		}
+
+		if (!$saved)
+		{
+			return $saved;
+		}
+		if ($this->gallery_user->get_data('watch_own'))
+		{
+			$this->gallery_notification->add($saved);
+		}
+
+		$data = array(
+			'album_id'	=> (int) $album_id,
+			'last_image'	=> end($saved),
+		);
+		if ($approved)
+		{
+			$data['targets'] = array($this->user->data['user_id']);
+			$this->notification_helper->new_image($data);
+		}
+		else
+		{
+			$data['uploader'] = $this->user->data['user_id'];
+			$this->notification_helper->notify('approval', $data);
+		}
+
+		return $saved;
 	}
 
 	private function check_fs()

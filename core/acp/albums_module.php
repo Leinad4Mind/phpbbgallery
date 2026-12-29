@@ -94,12 +94,22 @@ class albums_module
 
 					$errors = $manage_albums->delete_album($album_id, $action_images, $action_subalbums, $images_to_id, $subalbums_to_id);
 
+					if (isset($errors['rollback']) && $db->get_transaction())
+					{
+						// The normal ACP footer calls sql_close(), which commits an open transaction.
+						$response = new \Symfony\Component\HttpFoundation\Response($errors['rollback'], 503, array('Content-Type' => 'text/plain; charset=UTF-8'));
+						$response->send();
+						exit_handler();
+					}
+					// A committed or uncertain deletion must not reopen the deletion form.
+					if (isset($errors['cleanup']) || isset($errors['rollback']))
+					{
+						trigger_error(implode('<br />', $errors) . adm_back_link($this->u_action . '&amp;parent_id=' . $this->parent_id), E_USER_WARNING);
+					}
 					if (sizeof($errors))
 					{
 						break;
 					}
-
-					$cache->destroy('sql', $table_prefix . 'gallery_albums');
 
 					trigger_error($this->language->lang('ALBUM_DELETED') . adm_back_link($this->u_action . '&amp;parent_id=' . $this->parent_id));
 
@@ -157,8 +167,8 @@ class albums_module
 						$album_data['album_status'] = (int) \phpbbgallery\core\block::ALBUM_OPEN;
 					}
 
-					// Contests need contest_data, freaky... :-O
-					$contest_data = array(
+					// Keep the submitted values for redisplay if validation fails.
+					$contest_fields = array(
 						'contest_start'			=> $request->variable('contest_start', ''),
 						'contest_rating'		=> $request->variable('contest_rating', ''),
 						'contest_end'			=> $request->variable('contest_end', ''),
@@ -170,6 +180,7 @@ class albums_module
 						generate_text_for_storage($album_data['album_desc'], $album_data['album_desc_uid'], $album_data['album_desc_bitfield'], $album_data['album_desc_options'], $request->variable('desc_parse_bbcode', false), $request->variable('desc_parse_urls', false), $request->variable('desc_parse_smilies', false));
 					}
 
+					$contest_data = $contest_fields;
 					$errors = $manage_albums->update_album_data($album_data, $contest_data);
 
 					if (!sizeof($errors))
@@ -232,7 +243,7 @@ class albums_module
 						$cache->destroy('sql', $table_prefix . 'gallery_albums');
 						$cache->destroy('sql', $table_prefix . 'gallery_modscache');
 						$cache->destroy('sql', $table_prefix . 'gallery_permissions');
-						$cache->destroy('_albums');
+						$phpbb_container->get('phpbbgallery.core.cache')->destroy_albums();
 						$phpbb_ext_gallery_core_auth->set_user_permissions('all', '');
 
 						$acl_url = '&amp;mode=manage&amp;action=v_mask&amp;album_id[]=' . $album_data['album_id'];
@@ -282,6 +293,7 @@ class albums_module
 					$log = $phpbb_container->get('phpbbgallery.core.log');
 					$log->add_log('admin', 'move', $row['album_id'], 0, array('LOG_ALBUM_' . strtoupper($action), $row['album_name'], $move_album_name));
 					$cache->destroy('sql', $table_prefix . 'gallery_albums');
+					$phpbb_container->get('phpbbgallery.core.cache')->destroy_albums();
 				}
 
 			break;
@@ -332,19 +344,6 @@ class albums_module
 					{
 						$album_data['left_id'] = $row['left_id'];
 						$album_data['right_id'] = $row['right_id'];
-					}
-					if ($row['album_type'] == (int) \phpbbgallery\core\block::TYPE_CONTEST)
-					{
-						$contest_data = $phpbb_gallery_contest->get_contest($album_id, 'album');
-					}
-					else
-					{
-						// Default values, 3 days later rate and 7 for the end of the contest
-						$contest_data = array(
-							'contest_start'			=> time(),
-							'contest_rating'		=> 3 * 86400,
-							'contest_end'			=> 7 * 86400,
-						);
 					}
 
 					// Make sure no direct child albums are able to be selected as parents.
@@ -399,14 +398,20 @@ class albums_module
 						*/
 						$vars = array('action', 'album_data');
 						extract($phpbb_dispatcher->trigger_event('phpbbgallery.core.acp.albums.default_data', compact($vars)));
-
-						// Default values, 3 days later rate and 7 for the end of the contest
-						$contest_data = array(
-							'contest_start'			=> time(),
-							'contest_rating'		=> 3 * 86400,
-							'contest_end'			=> 7 * 86400,
-						);
 					}
+				}
+
+				if (!$update)
+				{
+					$contest_data = ($action == 'edit' && $old_album_type == (int) \phpbbgallery\core\block::TYPE_CONTEST)
+						? $phpbb_gallery_contest->get_contest($album_id, 'album')
+						: array('contest_start' => time(), 'contest_rating' => 3 * 86400, 'contest_end' => 7 * 86400);
+
+					$contest_fields = array(
+						'contest_start'		=> $user->format_date($contest_data['contest_start'], 'Y-m-d H:i'),
+						'contest_rating'	=> $user->format_date($contest_data['contest_start'] + $contest_data['contest_rating'], 'Y-m-d H:i'),
+						'contest_end'		=> $user->format_date($contest_data['contest_start'] + $contest_data['contest_end'], 'Y-m-d H:i'),
+					);
 				}
 
 				$album_desc_data = array(
@@ -561,9 +566,9 @@ class albums_module
 					'S_DISPLAY_ON_INDEX'		=> ($album_data['display_on_index']) ? true : false,
 					'S_DISPLAY_IN_RRC'			=> ($album_data['display_in_rrc']) ? true : false,
 
-					'S_CONTEST_START'			=> $user->format_date($contest_data['contest_start'], 'Y-m-d H:i'),
-					'CONTEST_RATING'			=> $user->format_date($contest_data['contest_start'] + $contest_data['contest_rating'], 'Y-m-d H:i'),
-					'CONTEST_END'				=> $user->format_date($contest_data['contest_start'] + $contest_data['contest_end'], 'Y-m-d H:i'),
+					'S_CONTEST_START'			=> $contest_fields['contest_start'],
+					'CONTEST_RATING'			=> $contest_fields['contest_rating'],
+					'CONTEST_END'				=> $contest_fields['contest_end'],
 				));
 
 				/**

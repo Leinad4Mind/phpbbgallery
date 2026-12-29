@@ -976,14 +976,47 @@ class image
 				}
 			}
 
+			$rotate = $this->request->variable('rotate', array(0));
+			$rotate = (isset($rotate[0])) ? $rotate[0] : 0;
 			$move_to_personal = $this->request->variable('move_to_personal', 0);
+			// A legacy form can request both operations. The move may fail after the rotation commits.
+			if ($move_to_personal && $rotate && $this->gallery_config->get('allow_rotate'))
+			{
+				$errors[] = $this->language->lang('ROTATE_IMAGE_MOVE_SEPARATELY');
+			}
+			if (!$errors && $this->gallery_config->get('allow_rotate') && $rotate)
+			{
+				$image_tools = new \phpbbgallery\core\file\file($this->request, $this->url, $this->gallery_config, 2);
+				$image_tools->set_image_options($this->gallery_config->get('max_filesize'), $this->gallery_config->get('max_height'), $this->gallery_config->get('max_width'));
+				$image_tools->set_image_data($this->url->path('upload') . $image_data['image_filename']);
+
+				$rotation_error = $image_tools->rotate_image($rotate, false);
+				if ($rotation_error)
+				{
+					$message = $this->language->lang($rotation_error);
+					if ($rotation_error === 'UPLOAD_IMAGE_SIZE_TOO_BIG')
+					{
+						$message .= ' (' . $this->language->lang('MAX_DIMENSIONS') . ' ' . (int) $this->gallery_config->get('max_width') . ' × ' . (int) $this->gallery_config->get('max_height') . ')';
+					}
+					$errors[] = $message;
+				}
+				else
+				{
+					$size = $image_tools->save_rotation($this->db, $this->table_images, $image_id, $image_data['image_filename'], $sql_ary, $write_error);
+					if ($size === false)
+					{
+						$errors[] = $this->language->lang($write_error, '', '');
+					}
+				}
+			}
+
 			$personal_album_id = 0;
 			// The form no longer offers this, so only a moderator who may move images can use it.
-			if ($move_to_personal && $this->gallery_auth->acl_check('m_move', $album_id, $album_data['album_user_id']))
+			if (!$errors && $move_to_personal && $this->gallery_auth->acl_check('m_move', $album_id, $album_data['album_user_id']))
 			{
 				if ($this->user->data['user_id'] != $image_data['image_user_id'])
 				{
-					$image_user = $this->gallery_user;
+					$image_user = clone $this->gallery_user;
 					$image_user->set_user_id($image_data['image_user_id']);
 					$personal_album_id = $image_user->get_data('personal_album_id');
 
@@ -1001,52 +1034,37 @@ class image
 						$personal_album_id = $this->album->generate_personal_album($image_data['image_username'], $image_data['image_user_id'], $image_data['image_user_colour'], $this->gallery_user);
 					}
 				}
-
-				if ($personal_album_id)
-				{
-					$sql_ary['image_album_id'] = $personal_album_id;
-				}
-			}
-
-			$rotate = $this->request->variable('rotate', array(0));
-			$rotate = (isset($rotate[0])) ? $rotate[0] : 0;
-			if ($this->gallery_config->get('allow_rotate') && ($rotate > 0) && (($rotate % 90) == 0))
-			{
-				$image_tools = new \phpbbgallery\core\file\file($this->request, $this->url, $this->gallery_config, 2);
-				$image_tools->set_image_options($this->gallery_config->get('max_filesize'), $this->gallery_config->get('max_height'), $this->gallery_config->get('max_width'));
-				$image_tools->set_image_data($this->url->path('upload') . $image_data['image_filename']);
-
-				// Rotate the image
-				$image_tools->rotate_image($rotate, $this->gallery_config->get('allow_rotate'));
-				if ($image_tools->rotated)
-				{
-					$image_tools->write_image($image_tools->image_source, $this->gallery_config->get('jpg_quality'), true);
-				}
-				@unlink($this->url->path('thumbnail') . $image_data['image_filename']);
-				@unlink($this->url->path('medium') . $image_data['image_filename']);
 			}
 
 			$error = implode('<br />', $errors);
 
+			$moving = $personal_album_id && $personal_album_id != $album_id;
+			if (!$error && $moving && !$this->image->move_image(array($image_id), $personal_album_id, $album_id, $sql_ary))
+			{
+				$error = $this->language->lang('SQL_ERROR_OCCURRED', '', '');
+			}
 			if (!$error)
 			{
-				$sql = 'UPDATE ' . $this->table_images . '
-					SET ' . $this->db->sql_build_array('UPDATE', $sql_ary) . '
-					WHERE image_id = ' . (int) $image_id;
-				$this->db->sql_query($sql);
+				if (!$moving && !isset($image_tools))
+				{
+					$sql = 'UPDATE ' . $this->table_images . '
+						SET ' . $this->db->sql_build_array('UPDATE', $sql_ary) . '
+						WHERE image_id = ' . (int) $image_id;
+					$this->db->sql_query($sql);
+				}
 
-				$this->album->update_info($album_data['album_id']);
-				if ($move_to_personal && $personal_album_id)
+				if ($moving)
 				{
 					$this->album->update_info($personal_album_id);
 				}
+				$this->album->update_info($album_id);
 
 				if ($change_image_count)
 				{
-					$new_user = new \phpbbgallery\core\user($this->db, $this->dispatcher, $this->user, $this->cpf_manager, $this->config, $this->auth, $this->table_users, $this->phpbb_root_path, $this->php_ext);
+					$new_user = clone $this->gallery_user;
 					$new_user->set_user_id($user_data['user_id']);
 					$new_user->update_images(1);
-					$old_user = new \phpbbgallery\core\user($this->db, $this->dispatcher, $this->user, $this->cpf_manager, $this->config, $this->auth, $this->table_users, $this->phpbb_root_path, $this->php_ext);
+					$old_user = clone $this->gallery_user;
 					$old_user->set_user_id($image_data['image_user_id']);
 					$old_user->update_images(-1);
 				}
@@ -1151,17 +1169,25 @@ class image
 
 		if (confirm_box(true))
 		{
-			$this->image->handle_counter($image_id, false);
-			$this->moderate->delete_images(array($image_id), array($image_id => $image_data['image_filename']), $album_id);
+			$success = $this->moderate->delete_images(array($image_id), array($image_id => $image_data['image_filename']), $album_id, $deleted, false, $error);
+			// A late filesystem failure does not undo the committed database removal.
+			if ($deleted && $this->user->data['user_id'] != $image_data['image_user_id'])
+			{
+				$this->gallery_log->add_log('moderator', 'delete', $image_data['image_album_id'], $image_id, array('LOG_GALLERY_DELETED', $image_data['image_name']));
+			}
+			if (!$success)
+			{
+				trigger_error($this->language->lang($error, '', ''));
+			}
+			if (!$deleted)
+			{
+				trigger_error('DELETED_IMAGE_NOT');
+			}
 			$this->album->update_info($album_id);
 
 			$message = $this->language->lang('DELETED_IMAGE') . '<br />';
 			$message .= '<br />' . sprintf($this->language->lang('CLICK_RETURN_ALBUM'), '<a href="' . $album_backlink . '">', '</a>');
 
-			if ($this->user->data['user_id'] != $image_data['image_user_id'])
-			{
-				$this->gallery_log->add_log('moderator', 'delete', $image_data['image_album_id'], $image_id, array('LOG_GALLERY_DELETED', $image_data['image_name']));
-			}
 			// So we need to see if there are still unapproved images in the album
 			$this->notification_helper->read('approval', $album_id);
 			$this->url->meta_refresh(3, $album_backlink);

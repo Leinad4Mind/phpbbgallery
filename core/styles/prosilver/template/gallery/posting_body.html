@@ -57,7 +57,7 @@
 			<!-- IF not S_USER_LOGGED_IN -->
 			<dl>
 				<dt><label for="username">{L_USERNAME}{L_COLON}</label></dt>
-				<dd id="username"><input class="inputbox" type="text" tabindex="1" name="username" value="{USERNAME}" size="60" maxlength="32" /></dd>
+				<dd id="username"><input class="inputbox" type="text" tabindex="1" name="username" value="{GALLERY_UPLOAD_USERNAME}" size="60" maxlength="32" /></dd>
 			</dl>
 			<!-- ENDIF -->
 			<!-- IF S_COMMENTS_ENABLED -->
@@ -139,7 +139,7 @@
 			<!-- IF not S_USER_LOGGED_IN -->
 				<dl>
 					<dt><label for="username">{L_USERNAME}{L_COLON}</label></dt>
-					<dd id="username"><input class="inputbox" type="text" tabindex="1" name="username" value="{S_USERNAME}" size="60" maxlength="32" /></dd>
+					<dd id="username"><input class="inputbox" type="text" tabindex="1" name="username" <!-- IF S_UPLOAD_EDIT -->value="{GALLERY_UPLOAD_USERNAME}" readonly="readonly"<!-- ELSE -->value="{S_USERNAME}"<!-- ENDIF --> size="60" maxlength="32" /></dd>
 				</dl>
 			<!-- ENDIF -->
 			<!-- IF BBCODE_STATUS -->
@@ -178,10 +178,10 @@
 						<dl>
 							<!-- IF S_ALLOW_ROTATE -->
 							<dt><label for="rotate_{image.S_ROW_COUNT}_0">{L_ROTATE_IMAGE}{L_COLON}</label></dt>
-							<dd><input type="radio" name="rotate[{image.S_ROW_COUNT}]" id="rotate_{image.S_ROW_COUNT}_0" value="0" checked="checked" /> <label for="rotate_{image.S_ROW_COUNT}_0">{L_ROTATE_NONE}</label> &nbsp;
-								<input type="radio" name="rotate[{image.S_ROW_COUNT}]" id="rotate_{image.S_ROW_COUNT}_270" value="270" /> <label for="rotate_{image.S_ROW_COUNT}_270">{L_ROTATE_RIGHT}</label> &nbsp;
-								<input type="radio" name="rotate[{image.S_ROW_COUNT}]" id="rotate_{image.S_ROW_COUNT}_180" value="180" /> <label for="rotate_{image.S_ROW_COUNT}_180">{L_ROTATE_UPSIDEDOWN}</label> &nbsp;
-								<input type="radio" name="rotate[{image.S_ROW_COUNT}]" id="rotate_{image.S_ROW_COUNT}_90" value="90" /> <label for="rotate_{image.S_ROW_COUNT}_90">{L_ROTATE_LEFT}</label>
+							<dd><input type="radio" name="rotate[{image.S_ROW_COUNT}]" id="rotate_{image.S_ROW_COUNT}_0" value="0"<!-- IF image.ROTATION == 0 --> checked="checked"<!-- ENDIF --> /> <label for="rotate_{image.S_ROW_COUNT}_0">{L_ROTATE_NONE}</label> &nbsp;
+								<input type="radio" name="rotate[{image.S_ROW_COUNT}]" id="rotate_{image.S_ROW_COUNT}_270" value="270"<!-- IF image.ROTATION == 270 --> checked="checked"<!-- ENDIF --> /> <label for="rotate_{image.S_ROW_COUNT}_270">{L_ROTATE_RIGHT}</label> &nbsp;
+								<input type="radio" name="rotate[{image.S_ROW_COUNT}]" id="rotate_{image.S_ROW_COUNT}_180" value="180"<!-- IF image.ROTATION == 180 --> checked="checked"<!-- ENDIF --> /> <label for="rotate_{image.S_ROW_COUNT}_180">{L_ROTATE_UPSIDEDOWN}</label> &nbsp;
+								<input type="radio" name="rotate[{image.S_ROW_COUNT}]" id="rotate_{image.S_ROW_COUNT}_90" value="90"<!-- IF image.ROTATION == 90 --> checked="checked"<!-- ENDIF --> /> <label for="rotate_{image.S_ROW_COUNT}_90">{L_ROTATE_LEFT}</label>
 							</dd>
 							<!-- ENDIF -->
 						</dl>

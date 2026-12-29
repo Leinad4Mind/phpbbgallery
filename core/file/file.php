@@ -99,11 +99,31 @@ class file
 		}
 		if ($force_empty_image)
 		{
+			$this->errors = array();
 			$this->image = null;
 			$this->watermarked = false;
 			$this->rotated = false;
 			$this->resized = false;
 		}
+	}
+
+	/**
+	 * Map an on-disk filename to an ACP option. phpBB trims and normalises
+	 * submitted text. A hex key cannot collide with a name containing a dot.
+	 * Keep the disambiguating suffix out of imported photo titles.
+	 */
+	static public function filename_option($file)
+	{
+		$text = mb_check_encoding($file, 'UTF-8') ? $file : mb_convert_encoding($file, 'UTF-8', 'Windows-1252');
+		$text = trim(utf8_normalize_nfc($text));
+		$name = utf8_htmlspecialchars($text);
+		$stable = $text === $file && !preg_match('/[\r\n]|\xEF\xBB\xBF/', $file);
+
+		return array(
+			'key'	=> $stable ? $name : bin2hex($file),
+			'label'	=> $stable ? $name : $name . ' [' . rawurlencode($file) . ']',
+			'name'	=> $name,
+		);
 	}
 
 	/**
@@ -174,21 +194,30 @@ class file
 			case '.png':
 				$this->image_type = 'png';
 				$this->image = @imagecreatefrompng($this->image_source);
+				if (!$this->image)
+				{
+					return false;
+				}
 				imagealphablending($this->image, true); // Set alpha blending on ...
 				imagesavealpha($this->image, true); // ... and save alpha blending!
 			break;
 			case 'webp':
 				$this->image_type = 'webp';
-				$this->image = imagecreatefromwebp($this->image_source);
+				$this->image = @imagecreatefromwebp($this->image_source);
 			break;
 			case '.gif':
 				$this->image_type = 'gif';
-				$this->image = imagecreatefromgif($this->image_source);
+				$this->image = @imagecreatefromgif($this->image_source);
 			break;
 			default:
 				$this->image_type = 'jpeg';
-				$this->image = imagecreatefromjpeg($this->image_source);
+				$this->image = @imagecreatefromjpeg($this->image_source);
 			break;
+		}
+
+		if (!$this->image)
+		{
+			return false;
 		}
 
 		$file_size = 0;
@@ -208,6 +237,7 @@ class file
 		$this->image_size['height'] = $image_size[1];
 
 		$this->image_content_type = $image_size['mime'];
+		return true;
 	}
 
 	/**
@@ -215,9 +245,15 @@ class file
 	 * @param $destination
 	 * @param int $quality
 	 * @param bool $destroy_image
+	 * @return bool
 	 */
 	public function write_image($destination, $quality = -1, $destroy_image = false)
 	{
+		if (!$this->image)
+		{
+			return false;
+		}
+		$written = false;
 		if ($quality == -1)
 		{
 			$quality = $this->gallery_config->get('jpg_quality');
@@ -225,24 +261,347 @@ class file
 		switch ($this->image_type)
 		{
 			case 'jpeg':
-				imagejpeg($this->image, $destination, $quality);
+				$written = @imagejpeg($this->image, $destination, $quality);
 			break;
 			case 'png':
-				imagepng($this->image, $destination);
+				$written = @imagepng($this->image, $destination);
 			break;
 			case 'webp':
-				imagewebp($this->image, $destination);
+				$written = @imagewebp($this->image, $destination);
 			break;
 			case 'gif':
-				imagegif($this->image, $destination);
+				$written = @imagegif($this->image, $destination);
 			break;
 		}
-		@chmod($destination, $this->chmod);
+		if ($written)
+		{
+			@chmod($destination, $this->chmod);
+		}
 
 		if ($destroy_image)
 		{
 			imagedestroy($this->image);
+			$this->image = null;
 		}
+		return $written;
+	}
+
+	/**
+	 * Reserve an exclusive sibling. tempnam() may silently fall back to another
+	 * volume and comparing directory spellings is unreliable on Windows.
+	 */
+	private function temporary_file()
+	{
+		$path = dirname($this->image_source) . DIRECTORY_SEPARATOR . 'gallery-' . bin2hex(random_bytes(12)) . '.tmp';
+		$handle = @fopen($path, 'xb');
+		if (!$handle)
+		{
+			return false;
+		}
+		fclose($handle);
+		return $path;
+	}
+
+	/** A staged copy of a read-only photo can also be read-only on Windows. */
+	private function discard_staged_file($file)
+	{
+		if (!@unlink($file) && DIRECTORY_SEPARATOR === '\\' && @chmod($file, 0644))
+		{
+			@unlink($file);
+		}
+	}
+
+	/** Encode and verify before replacing the original or starting a database transaction. */
+	private function stage_image($quality, $max_bytes, &$size, &$error)
+	{
+		$error = 'NO_WRITE_ACCESS';
+		$tmp = $this->temporary_file();
+		if ($tmp === false)
+		{
+			return false;
+		}
+
+		try
+		{
+			if (!$this->write_image($tmp, $quality, true))
+			{
+				return false;
+			}
+			clearstatcache(true, $tmp);
+			$size = @filesize($tmp);
+			$info = @getimagesize($tmp);
+			if (!$size || !$info || $info[0] != $this->image_size['width'] || $info[1] != $this->image_size['height'])
+			{
+				$error = 'INVALID_IMAGE';
+				return false;
+			}
+			if ($max_bytes && $size > $max_bytes)
+			{
+				$error = 'BAD_UPLOAD_FILE_SIZE';
+				return false;
+			}
+			$mode = @fileperms($this->image_source);
+			if ($mode !== false && !@chmod($tmp, $mode & 0777))
+			{
+				return false;
+			}
+			$error = '';
+			return $tmp;
+		}
+		finally
+		{
+			if ($error)
+			{
+				$this->discard_staged_file($tmp);
+			}
+		}
+	}
+
+	/** Replace a newly uploaded file before it has a database row. */
+	public function replace_image($quality, $max_bytes, &$error)
+	{
+		$tmp = $this->stage_image($quality, $max_bytes, $size, $error);
+		if ($tmp === false)
+		{
+			return false;
+		}
+		if (!@rename($tmp, $this->image_source))
+		{
+			$this->discard_staged_file($tmp);
+			$error = 'NO_WRITE_ACCESS';
+			return false;
+		}
+		clearstatcache(true, $this->image_source);
+		return $size;
+	}
+
+	/**
+	 * Apply a rotation and its metadata together on edit or on the last upload step.
+	 * A refused UPDATE must never touch the original or its cached previews.
+	 *
+	 * @return int|false Number of bytes saved on success
+	 */
+	public function save_rotation($db, $table, $image_id, $filename, $changes, &$error, $pending = false)
+	{
+		return $this->save_image($db, $table, $image_id, $filename, $changes, $error, true, $pending);
+	}
+
+	/**
+	 * Use the same commit and recovery path with and without a staged rotation.
+	 * An upload supplies a writer that also reserves space and updates the counts.
+	 * Its recovery callback rechecks ownership under the album lock after COMMIT.
+	 * @return int|false File size if rotated, zero if unchanged, false on failure.
+	 */
+	public function save_image($db, $table, $image_id, $filename, $changes, &$error, $rotate, $pending, ?callable $publish = null, ?callable $recover = null)
+	{
+		$error = 'SQL_ERROR_OCCURRED';
+		if ($db->get_transaction())
+		{
+			return false;
+		}
+		$tmp = false;
+		$size = 0;
+		if ($rotate)
+		{
+			$tmp = $this->stage_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'), $size, $error);
+			if ($tmp === false)
+			{
+				return false;
+			}
+			$changes['filesize_upload'] = $size;
+		}
+
+		$backup = $source = false;
+		$published = false;
+		$db->sql_return_on_error(true);
+		try
+		{
+			$error = 'SQL_ERROR_OCCURRED';
+			$where = 'image_id = ' . (int) $image_id . " AND image_filename = '" . $db->sql_escape($filename) . "'";
+			if (!$db->sql_transaction('begin'))
+			{
+				return false;
+			}
+			if ($publish)
+			{
+				if (!$publish($changes, $error) || !$db->get_transaction())
+				{
+					return false;
+				}
+			}
+			else
+			{
+				$sql = 'UPDATE ' . $table . '
+					SET ' . $db->sql_build_array('UPDATE', $changes) . '
+					WHERE ' . $where;
+				if ($pending)
+				{
+					$sql .= ' AND image_status = ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
+				}
+				// An edit may have identical metadata. Publishing must always change one row.
+				if (!$db->sql_query($sql) || !$db->get_transaction() ||
+					(!$db->sql_affectedrows() && ($pending || !$this->rotation_matches($db, $table, $where, $changes))))
+				{
+					return false;
+				}
+			}
+
+			if ($rotate)
+			{
+				$error = 'NO_WRITE_ACCESS';
+				$backup = $this->temporary_file();
+				$mode = @fileperms($this->image_source);
+				if (!$backup || $mode === false || !@copy($this->image_source, $backup) ||
+					!@chmod($backup, $mode & 0777) || @filesize($backup) !== @filesize($this->image_source) ||
+					!@rename($tmp, $this->image_source))
+				{
+					return false;
+				}
+				$tmp = false;
+				$error = 'SQL_ERROR_OCCURRED';
+			}
+			// Publication may have spent time updating counters after taking the album lock.
+			// Roll back the draft and its credits if the file disappeared during those writes.
+			if ($pending && $publish)
+			{
+				clearstatcache(true, $this->image_source);
+				// Pin the actual bytes across COMMIT without a second copy or hard link.
+				$source = is_file($this->image_source) ? @fopen($this->image_source, 'rb') : false;
+				if (!$source || empty(fstat($source)['size']))
+				{
+					$error = 'INVALID_IMAGE';
+					return false;
+				}
+			}
+			try
+			{
+				$committed = @$db->sql_transaction('commit');
+			}
+			catch (\Throwable $e)
+			{
+				$committed = false;
+			}
+			if (!$committed)
+			{
+				if ($db->get_transaction())
+				{
+					$db->sql_transaction('rollback');
+				}
+				// A lost COMMIT reply does not necessarily mean the database rolled back.
+				if (!$this->rotation_matches($db, $table, $where, $changes))
+				{
+					return false;
+				}
+			}
+			$published = true;
+			if ($rotate)
+			{
+				$this->delete_cache($filename);
+			}
+			clearstatcache(true, $this->image_source);
+			if ($source && $recover && !is_file($this->image_source))
+			{
+				// A second request may already have edited, moved or removed this row.
+				$restore = function ($album_id) use ($db, $table, $where, $changes, $source)
+				{
+					$scope = $where . ' AND image_album_id = ' . (int) $album_id;
+					if (!$this->rotation_matches($db, $table, $scope, $changes))
+					{
+						return null;
+					}
+					return $this->restore_upload($source);
+				};
+				if ($recover($restore) === false)
+				{
+					$error = 'NO_WRITE_ACCESS';
+					return false;
+				}
+			}
+			$error = '';
+			return $size;
+		}
+		finally
+		{
+			if ($db->get_transaction())
+			{
+				$db->sql_transaction('rollback');
+			}
+			$db->sql_return_on_error(false);
+			if ($source)
+			{
+				fclose($source);
+			}
+			if ($tmp)
+			{
+				$this->discard_staged_file($tmp);
+			}
+			if ($backup && !$tmp && !$published)
+			{
+				// Keep the backup if the filesystem also refuses the restoration.
+				if (!@rename($backup, $this->image_source))
+				{
+					$error = 'NO_WRITE_ACCESS';
+				}
+			}
+			else if ($backup)
+			{
+				$this->discard_staged_file($backup);
+			}
+			clearstatcache(true, $this->image_source);
+		}
+	}
+
+	/** Recreate only a missing publication. Never overwrite another writer's file. */
+	private function restore_upload($source)
+	{
+		$target = @fopen($this->image_source, 'xb');
+		if (!$target)
+		{
+			clearstatcache(true, $this->image_source);
+			return is_file($this->image_source) && @filesize($this->image_source) > 0;
+		}
+		$stat = fstat($source);
+		$created = fstat($target);
+		$ok = !empty($stat['size']) && @stream_copy_to_stream($source, $target) === $stat['size'] &&
+			@fflush($target) && @chmod($this->image_source, $stat['mode'] & 0777);
+		$ok = fclose($target) && $ok;
+		clearstatcache(true, $this->image_source);
+		$current = @stat($this->image_source);
+		if ($current && $created && $current['dev'] === $created['dev'] && $current['ino'] === $created['ino'])
+		{
+			if ($ok && $current['size'] === $stat['size'])
+			{
+				return true;
+			}
+			$this->discard_staged_file($this->image_source);
+			return false;
+		}
+		return is_file($this->image_source) && @filesize($this->image_source) > 0;
+	}
+
+	private function rotation_matches($db, $table, $where, $changes)
+	{
+		$result = $db->sql_query('SELECT * FROM ' . $table . ' WHERE ' . $where);
+		if (!$result)
+		{
+			return false;
+		}
+		$row = $db->sql_fetchrow($result);
+		$db->sql_freeresult($result);
+		if (!$row)
+		{
+			return false;
+		}
+		foreach ($changes as $column => $value)
+		{
+			// Extension metadata can be NULL. Distinguish it from a missing column or an empty string.
+			if (!array_key_exists($column, $row) || is_null($row[$column]) !== is_null($value) ||
+				(string) $row[$column] !== (string) $value)
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -317,9 +676,9 @@ class file
 
 	public function resize_image($max_width, $max_height, $additional_height = 0)
 	{
-		if (!$this->image)
+		if (!$this->image && !$this->read_image())
 		{
-			$this->read_image();
+			return;
 		}
 
 		if (($this->image_size['height'] <= $max_height) && ($this->image_size['width'] <= $max_width))
@@ -339,7 +698,14 @@ class file
 			$this->thumb_width	= $max_width;
 		}
 
+		// Very tall or wide photos can round the shorter side down to zero.
+		$this->thumb_width = max(1, (int) $this->thumb_width);
+		$this->thumb_height = max(1, (int) $this->thumb_height);
 		$image_copy = (($this->gd_version == self::GDLIB1) ? @imagecreate($this->thumb_width, $this->thumb_height + $additional_height) : @imagecreatetruecolor($this->thumb_width, $this->thumb_height + $additional_height));
+		if (!$image_copy)
+		{
+			return;
+		}
 		if ($this->image_type != 'jpeg')
 		{
 			imagealphablending($image_copy, false);
@@ -349,7 +715,12 @@ class file
 		}
 
 		$resize_function = ($this->gd_version == self::GDLIB1) ? 'imagecopyresized' : 'imagecopyresampled';
-		$resize_function($image_copy, $this->image, 0, 0, 0, 0, $this->thumb_width, $this->thumb_height, $this->image_size['width'], $this->image_size['height']);
+		$copied = $resize_function($image_copy, $this->image, 0, 0, 0, 0, $this->thumb_width, $this->thumb_height, $this->image_size['width'], $this->image_size['height']);
+		if (!$copied)
+		{
+			imagedestroy($image_copy);
+			return;
+		}
 
 		imagealphablending($image_copy, true);
 		imagesavealpha($image_copy, true);
@@ -367,23 +738,24 @@ class file
 	 *
 	 * @param $angle
 	 * @param $ignore_dimensions
+	 * @return string|null Language key on failure, null on success.
 	 */
 	public function rotate_image($angle, $ignore_dimensions)
 	{
 		if (!function_exists('imagerotate'))
 		{
 			$this->errors[] = array('ROTATE_IMAGE_FUNCTION', $angle);
-			return;
+			return 'ROTATE_IMAGE_FUNCTION';
 		}
-		if (($angle <= 0) || (($angle % 90) != 0))
+		if (!in_array($angle, array(90, 180, 270), true))
 		{
 			$this->errors[] = array('ROTATE_IMAGE_ANGLE', $angle);
-			return;
+			return 'ROTATE_IMAGE_ANGLE';
 		}
 
-		if (!$this->image)
+		if (!$this->image && !$this->read_image())
 		{
-			$this->read_image();
+			return 'INVALID_IMAGE';
 		}
 		if ((($angle / 90) % 2) == 1)
 		{
@@ -399,7 +771,7 @@ class file
 				{
 					$this->errors[] = array('ROTATE_IMAGE_HEIGHT');
 				}
-				return;
+				return 'UPLOAD_IMAGE_SIZE_TOO_BIG';
 			}
 			$new_width = $this->image_size['height'];
 			$this->image_size['height'] = $this->image_size['width'];
@@ -407,7 +779,8 @@ class file
 		}
 		$this->image = imagerotate($this->image, $angle, 0);
 
-		$this->rotated = true;
+		$this->rotated = (bool) $this->image;
+		return $this->rotated ? null : 'ROTATE_IMAGE_FUNCTION';
 	}
 
 	/**
@@ -498,28 +871,59 @@ class file
 		$this->watermarked = true;
 	}
 
-	/**
-	* Delete file from disc.
-	*
-	* @param	mixed		$files		String with filename or an array of filenames
-	*									Array-Format: $image_id => $filename
-	* @param	array		$locations	Array of valid url::path()s where the image should be deleted from
-	*/
-	public function delete($files, $locations = array('thumbnail', 'medium', 'upload'))
+	/** Enumerate the same files for the permission check and for removal after commit. */
+	private function deletion_paths($files, $locations)
 	{
-		if (!is_array($files))
+		foreach ((array) $files as $file)
 		{
-			$files = array(1 => $files);
-		}
-		// Let's delete watermarked
-		$this->delete_wm($files);
-		foreach ($files as $image_id => $file)
-		{
+			$watermarked = substr_replace($file, '_wm', strrpos($file, '.'), 0);
+			yield $this->url->path('upload') . $watermarked;
+			yield $this->url->path('medium') . $watermarked;
 			foreach ($locations as $location)
 			{
-				@unlink($this->url->path($location) . $file);
+				yield $this->url->path($location) . $file;
 			}
 		}
+	}
+
+	private function can_inspect_directory($directory)
+	{
+		return is_readable($directory) && (DIRECTORY_SEPARATOR === '\\' || is_executable($directory));
+	}
+
+	/** Check existing files while the album transaction can still be rolled back. */
+	public function can_delete($files)
+	{
+		clearstatcache();
+		foreach ($this->deletion_paths($files, array('thumbnail', 'medium', 'upload')) as $path)
+		{
+			$directory = dirname($path);
+			if (!$this->can_inspect_directory($directory))
+			{
+				return false;
+			}
+			if ((file_exists($path) || is_link($path)) && (is_dir($path) || !is_writable($directory)
+				|| (DIRECTORY_SEPARATOR === '\\' && !is_writable($path))))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Remove originals and cached variants. Missing previews are normal. */
+	public function delete($files, $locations = array('thumbnail', 'medium', 'upload'))
+	{
+		$failed = array();
+		clearstatcache();
+		foreach ($this->deletion_paths($files, $locations) as $path)
+		{
+			if (!@unlink($path) && (file_exists($path) || is_link($path) || !$this->can_inspect_directory(dirname($path))))
+			{
+				$failed[] = $path;
+			}
+		}
+		return $failed;
 	}
 
 	/**

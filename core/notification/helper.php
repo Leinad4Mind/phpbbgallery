@@ -95,7 +95,19 @@ class helper
 					'last_image_id'	=> $target['last_image'],
 					'album_url'	=> $this->url->get_uri($this->helper->route('phpbbgallery_core_album', array('album_id' => $target['album_id']))),
 				);
-				$phpbb_notifications->add_notifications('phpbbgallery.core.notification.image_not_approved', $notification_data);
+				// phpBB assigns the same item_id to everyone in a single call.
+				// Keep the legacy payload working for callers without per-author IDs.
+				if (!isset($target['last_by_author']))
+				{
+					$phpbb_notifications->add_notifications('phpbbgallery.core.notification.image_not_approved', $notification_data);
+					break;
+				}
+				foreach ($targets as $author)
+				{
+					$notification_data['user_ids'] = array($author);
+					$notification_data['last_image_id'] = $target['last_by_author'][$author];
+					$phpbb_notifications->add_notifications('phpbbgallery.core.notification.image_not_approved', $notification_data);
+				}
 			break;
 			case 'new_image':
 				$targets = $target['targets'];

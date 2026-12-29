@@ -134,6 +134,7 @@ $lang = array_merge($lang, array(
 
 	'FULL_EDITOR_GALLERY'					=> 'Editor completo',
 
+	'GALLERY_DELETE_FILES_REMAIN' => 'Las imágenes se han eliminado de la galería, pero no se han podido borrar algunos archivos del disco. Contacta con la administración del foro.',
 	'GALLERY_IMAGE'					=> 'Imagen',
 	'GALLERY_IMAGES'				=> 'Imágenes',
 	'GALLERY_TOOLS'				=> 'Herramientas de la galería',
@@ -213,7 +214,7 @@ $lang = array_merge($lang, array(
 	'PERCENT'						=> '%',
 	'PERSONAL_ALBUMS'				=> 'Álbumes personales',
 
-	'PLUGIN_CLASS_MISSING'			=> 'Error de plugin de la galería: No se pudo encontrar la clase "% s".',
+	'PLUGIN_CLASS_MISSING'			=> 'Error de plugin de la galería: No se pudo encontrar la clase "%s".',
 	'POST_COMMENT'					=> 'Publicar un comentario',
 	'POST_COMMENT_RATE_IMAGE'		=> 'Publicar un comentario y calificar la imagen',
 	'POSTER'						=> 'Póster',
@@ -241,6 +242,9 @@ $lang = array_merge($lang, array(
 	'REPORT_IMAGE'					=> 'Informar imagen',
 	'RETURN_ALBUM'					=> '%sVolver al álbum visitado por última vez%s',
 	'ROTATE_IMAGE'					=> 'Girar imagen',
+	'ROTATE_IMAGE_ANGLE' => 'Ángulo de rotación no válido. Selecciona 90°, 180° o 270°.',
+	'ROTATE_IMAGE_FUNCTION' => 'No se puede girar la imagen. Vuelve a intentarlo sin girarla.',
+	'ROTATE_IMAGE_MOVE_SEPARATELY' => 'Gira la imagen y muévela al álbum personal en dos pasos distintos.',
 	'ROTATE_LEFT'					=> '90° a la izquierda',
 	'ROTATE_NONE'					=> 'ninguno',
 	'ROTATE_RIGHT'					=> '90° a la derecha',

@@ -40,7 +40,7 @@
 	<hr />
 	<!-- IF imageblock.image.U_ALBUM -->{L_ALBUM_NAME}{L_COLON}<p style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: bold; margin-bottom: 0px;"><a href="{imageblock.image.U_ALBUM}" style="display: inline;"><!-- ENDIF --> {imageblock.image.ALBUM_NAME}<!-- IF imageblock.image.U_ALBUM --></a></p><!-- ENDIF -->
 	<!-- IF imageblock.image.POSTER -->{L_UPLOADED_BY_USER}{L_COLON} {imageblock.image.POSTER}<br /><!-- ENDIF -->
-	<!-- IF imageblock.image.TIME -->&raquo; {imageblock.image.TIME}<br /><!-- ENDIF -->
+	<!-- IF imageblock.image.TIME --><span aria-hidden="true">&raquo;</span> <span class="sr-only">{L_UPLOADED_ON_DATE}{L_COLON}</span> {imageblock.image.TIME}<br /><!-- ENDIF -->
 	<!-- IF imageblock.image.IMAGE_VIEWS > -1 -->{L_IMAGE_VIEWS}{L_COLON} {imageblock.image.IMAGE_VIEWS}<br /><!-- ENDIF -->
 	<!-- IF imageblock.image.S_RATINGS -->{L_RATING}{L_COLON} <a href="{imageblock.image.U_RATINGS}">{imageblock.image.S_RATINGS}</a><br /><!-- ENDIF -->
 	<!-- IF imageblock.image.S_COMMENTS -->{imageblock.image.L_COMMENTS}{L_COLON} <a href="{imageblock.image.U_COMMENTS}">{imageblock.image.S_COMMENTS}</a><br /><!-- ENDIF -->

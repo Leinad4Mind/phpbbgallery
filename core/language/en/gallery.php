@@ -133,6 +133,7 @@ $lang = array_merge($lang, array(
 
 	'FULL_EDITOR_GALLERY' => 'Full editor',
 
+	'GALLERY_DELETE_FILES_REMAIN' => 'The images were deleted from the gallery, but some files could not be removed from disk. Please contact the board administrator.',
 	'GALLERY_IMAGE'  => 'Image',
 	'GALLERY_IMAGES' => 'Images',
 	'GALLERY_TOOLS' => 'Gallery tools',
@@ -239,6 +240,9 @@ $lang = array_merge($lang, array(
 	'REPORT_IMAGE'        => 'Report image',
 	'RETURN_ALBUM'        => '%sReturn to the album last visited%s',
 	'ROTATE_IMAGE'        => 'Rotate image',
+	'ROTATE_IMAGE_ANGLE' => 'Invalid rotation angle. Select 90°, 180° or 270°.',
+	'ROTATE_IMAGE_FUNCTION' => 'Image rotation is unavailable. Try again without rotating the image.',
+	'ROTATE_IMAGE_MOVE_SEPARATELY' => 'Rotate the image and move it to the personal album in separate edits.',
 	'ROTATE_LEFT'         => '90° left',
 	'ROTATE_NONE'         => 'none',
 	'ROTATE_RIGHT'        => '90° right',

@@ -9,7 +9,7 @@ services:
     phpbbgallery.core.album:
         class: phpbbgallery\core\album\album
         arguments:
-            - '@dbal.conn'
+            - '@dbal.conn.driver'
             - '@user'
             - '@language'
             - '@profilefields.manager'
@@ -123,7 +123,7 @@ services:
     phpbbgallery.core.image:
         class: phpbbgallery\core\image\image
         arguments:
-            - '@dbal.conn'
+            - '@dbal.conn.driver'
             - '@user'
             - '@language'
             - '@template'
@@ -144,7 +144,7 @@ services:
     phpbbgallery.core.user:
         class: phpbbgallery\core\user
         arguments:
-            - '@dbal.conn'
+            - '@dbal.conn.driver'
             - '@dispatcher'
             - '@user'
             - '@profilefields.manager'

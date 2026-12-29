@@ -134,6 +134,7 @@ $lang = array_merge($lang, array(
 
 	'FULL_EDITOR_GALLERY' => 'Volledige bewerker',
 
+	'GALLERY_DELETE_FILES_REMAIN' => 'De afbeeldingen zijn uit de galerij verwijderd, maar sommige bestanden konden niet van de schijf worden verwijderd. Neem contact op met de beheerder.',
 	'GALLERY_IMAGE'  => 'Afbeelding',
 	'GALLERY_IMAGES' => 'Afbeeldingen',
 	'GALLERY_TOOLS' => 'Galerijhulpmiddelen',
@@ -240,6 +241,9 @@ $lang = array_merge($lang, array(
 	'REPORT_IMAGE'        => 'Meld deze afbeelding',
 	'RETURN_ALBUM'        => '%sGa terug naar het laatst bezochte album%s',
 	'ROTATE_IMAGE'        => 'Afbeelding draaien',
+	'ROTATE_IMAGE_ANGLE' => 'Ongeldige draaihoek. Kies 90°, 180° of 270°.',
+	'ROTATE_IMAGE_FUNCTION' => 'De afbeelding kan niet worden gedraaid. Probeer het opnieuw zonder de afbeelding te draaien.',
+	'ROTATE_IMAGE_MOVE_SEPARATELY' => 'Draai de afbeelding en verplaats deze in twee afzonderlijke stappen naar het persoonlijke album.',
 	'ROTATE_LEFT'         => '90° links',
 	'ROTATE_NONE'         => 'geen',
 	'ROTATE_RIGHT'        => '90° rechts',

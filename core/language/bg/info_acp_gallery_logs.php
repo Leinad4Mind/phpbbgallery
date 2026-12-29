@@ -45,6 +45,7 @@ $lang = array_merge($lang, array(
 	'LOG_ALBUM_DEL_IMAGES_ALBUMS'			=> '<strong>Изтрити албум, изображения и подалбуми</strong><br />» %s',
 	'LOG_ALBUM_DEL_IMAGES_MOVE_ALBUMS'		=> '<strong>Изтрити албум и изображения, преместени подалбуми</strong> в %1$s<br />» %2$s',
 	'LOG_ALBUM_EDIT'						=> '<strong>Променени детайли за албум</strong><br />» %s',
+	'LOG_ALBUM_FILE_DELETE_FAILED' => 'Файлът <strong>%s</strong> не можа да бъде премахнат след изтриването на албума.',
 	'LOG_ALBUM_MOVE_DOWN'					=> '<strong>Албум</strong> %1$s <strong>преместен под</strong> %2$s',
 	'LOG_ALBUM_MOVE_UP'						=> '<strong>Албум</strong> %1$s <strong>преместен над</strong> %2$s',
 	'LOG_ALBUM_SYNC'						=> '<strong>Ресинхронизиран албум</strong><br />» %s',

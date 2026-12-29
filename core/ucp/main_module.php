@@ -233,7 +233,7 @@ class main_module
 			$phpbb_ext_gallery_config->set('newest_pega_user_colour', $user->data['user_colour']);
 			$phpbb_ext_gallery_config->set('newest_pega_album_id', $album_id);
 
-			$cache->destroy('_albums');
+			$phpbb_container->get('phpbbgallery.core.cache')->destroy_albums();
 			$cache->destroy('sql', $albums_table);
 			$cache->destroy('sql', $users_table);
 			$phpbb_ext_gallery_core_auth->set_user_permissions('all', '');
@@ -471,7 +471,7 @@ class main_module
 
 			$this->subscribe_pegas($redirect_album_id);
 
-			$cache->destroy('_albums');
+			$phpbb_container->get('phpbbgallery.core.cache')->destroy_albums();
 			$cache->destroy('sql', $albums_table);
 			$cache->destroy('sql', $users_table);
 			$phpbb_ext_gallery_core_auth->set_user_permissions('all', '');
@@ -721,7 +721,7 @@ class main_module
 
 			$cache->destroy('sql', $albums_table);
 			$cache->destroy('sql', $users_table);
-			$cache->destroy('_albums');
+			$phpbb_container->get('phpbbgallery.core.cache')->destroy_albums();
 
 			trigger_error($this->language->lang('EDITED_SUBALBUM') . '<br /><br />
 				<a href="' . (($redirect) ? $phpbb_gallery_url->append_sid('album', "album_id=$album_id") : $phpbb_gallery_url->append_sid('phpbb', 'ucp', 'i=-phpbbgallery-core-ucp-main_module&amp;mode=manage_albums&amp;action=manage&amp;parent_id=' . (($album_data['parent_id']) ? $album_data['parent_id'] : $phpbb_ext_gallery_user->get_data('personal_album_id')))) . '">' . $this->language->lang('BACK_TO_PREV') . '</a>');
@@ -730,173 +730,50 @@ class main_module
 
 	function delete_album()
 	{
-		global $cache, $db, $template, $user, $phpbb_gallery_url, $phpbb_ext_gallery_core_album, $albums_table, $phpbb_container;
-		global $images_table, $phpbb_gallery_image, $phpbb_ext_gallery_config, $phpbb_dispatcher, $request, $users_table;
-		global $comments_table, $images_table, $rates_table, $reports_table, $watch_table, $phpbb_ext_gallery_core_auth, $phpbb_ext_gallery_user;
+		global $cache, $db, $user, $phpbb_gallery_url, $phpbb_ext_gallery_core_album, $phpbb_container;
+		global $request, $comments_table, $images_table, $rates_table, $reports_table, $watch_table, $users_table;
+		global $phpbb_ext_gallery_user, $phpbb_dispatcher;
 
-		$this->language = $phpbb_container->get('language');
-
-		$s_hidden_fields = build_hidden_fields(array(
-			'album_id'		=> $request->variable('album_id', 0),
-		));
-
+		$album_id = $request->variable('album_id', 0);
+		$phpbb_ext_gallery_core_album->check_user($album_id);
 		if (confirm_box(true))
 		{
-			$album_id = $request->variable('album_id', 0);
-			$left_id = $right_id = 0;
-			$deleted_images_na = '';
+			// Share the ACP transaction. A skipped photo must roll back its album,
+			// related records and profile, and its files must survive until commit.
+			$manage = $phpbb_container->get('phpbbgallery.core.album.manage');
+			$manage->set_user($user->data['user_id']);
 			$deleted_albums = array();
-
-			// Check for owner
-			$sql = 'SELECT album_id, left_id, right_id, parent_id
-				FROM ' . $albums_table . '
-				WHERE album_user_id = ' . (int) $user->data['user_id'] . '
-				ORDER BY left_id ASC';
-			$result = $db->sql_query($sql);
-
-			while ($row = $db->sql_fetchrow($result))
+			$parent_id = 0;
+			$update_profile = function ($ids, $parent) use (&$deleted_albums, &$parent_id, $phpbb_ext_gallery_user,
+				$phpbb_ext_gallery_core_album, $phpbb_container, $user, $db)
 			{
-				$album[] = $row;
-				if ($row['album_id'] == $album_id)
+				$deleted_albums = $ids;
+				$parent_id = $parent;
+				if (in_array($phpbb_ext_gallery_user->get_data('personal_album_id'), $ids))
 				{
-					$left_id = $row['left_id'];
-					$right_id = $row['right_id'];
-					$parent_id = $row['parent_id'];
-				}
-			}
-			$db->sql_freeresult($result);
-
-			for ($i = 0, $end = count($album); $i < $end; $i++)
-			{
-				if (($left_id <= $album[$i]['left_id']) && ($album[$i]['left_id'] <= $right_id))
-				{
-					$deleted_albums[] = $album[$i]['album_id'];
-				}
-			}
-
-			// $deleted_albums is the array of albums we are going to delete.
-			// Now get the images in $deleted_images
-			$sql = 'SELECT image_id, image_filename
-				FROM ' . $images_table . '
-				WHERE ' . $db->sql_in_set('image_album_id', $deleted_albums) . '
-				ORDER BY image_id ASC';
-			$result = $db->sql_query($sql);
-
-			$deleted_images = $filenames = array();
-			while ($row = $db->sql_fetchrow($result))
-			{
-				$deleted_images[] = $row['image_id'];
-				$filenames[(int) $row['image_id']] = $row['image_filename'];
-			}
-
-			// We have all image_ids in $deleted_images which are deleted.
-			// Aswell as the album_ids in $deleted_albums.
-			// So now drop the comments, ratings, images and albums.
-			$phpbb_gallery_notification = $phpbb_container->get('phpbbgallery.core.notification');
-			if (!empty($deleted_images))
-			{
-				$phpbb_gallery_rating = $phpbb_container->get('phpbbgallery.core.rating');
-				$phpbb_gallery_rating->loader(0);
-				$phpbb_gallery_rating->delete_ratings($deleted_images);
-				$phpbb_container->get('phpbbgallery.core.comment')->delete_images($deleted_images);
-				$phpbb_container->get('phpbbgallery.core.report')->delete_images($deleted_images);
-				$phpbb_gallery_notification->delete_images($deleted_images);
-				$phpbb_gallery_image->delete_images($deleted_images, $filenames);
-			}
-			$phpbb_gallery_notification->delete_albums($deleted_albums);
-
-			$sql = 'DELETE FROM ' . $albums_table . '
-				WHERE ' . $db->sql_in_set('album_id', $deleted_albums);
-			$db->sql_query($sql);
-
-			// Make sure the overall image & comment count is correct...
-			$sql = 'SELECT COUNT(image_id) AS num_images, SUM(image_comments) AS num_comments
-				FROM ' . $images_table . '
-				WHERE image_status <> ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED . '
-					AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
-			$result = $db->sql_query($sql);
-			$row = $db->sql_fetchrow($result);
-			$db->sql_freeresult($result);
-
-			$phpbb_ext_gallery_config->set('num_images', $row['num_images']);
-			$phpbb_ext_gallery_config->set('num_comments', (int) $row['num_comments']);
-
-			$num_images = sizeof($deleted_images);
-			if ($num_images)
-			{
-				// TODO
-				//$phpbb_gallery_hookup->add_image($user->data['user_id'], 0 - $num_images);
-				$phpbb_ext_gallery_user->update_images((0 - $num_images));
-			}
-
-			// Maybe we deleted all, so we have to empty phpbb_gallery::$user->get_data('personal_album_id')
-			if (in_array($phpbb_ext_gallery_user->get_data('personal_album_id'), $deleted_albums))
-			{
-				$deleted_personal_album_id = (int) $phpbb_ext_gallery_user->get_data('personal_album_id');
-				$phpbb_ext_gallery_user->update_data(array(
-					'personal_album_id'		=> 0,
-				));
-				$phpbb_container->get('profilefields.manager')->update_profile_field_data((int) $user->data['user_id'], array(
-					// An empty value hides the field; "0" would link the posts and the profile to /gallery/album/0.
-					'pf_gallery_palbum'	=> '',
-				));
-
-				$phpbb_ext_gallery_config->dec('num_pegas', 1);
-
-				if ($phpbb_ext_gallery_config->get('newest_pega_album_id') == $deleted_personal_album_id)
-				{
-					// Update the config for the statistic on the index
-					if ($phpbb_ext_gallery_config->get('num_pegas') > 0)
+					if (!$phpbb_ext_gallery_user->update_data(array('personal_album_id' => 0)) || !$db->get_transaction())
 					{
-						$sql_array = array(
-							'SELECT'		=> 'a.album_id, u.user_id, u.username, u.user_colour',
-							'FROM'			=> array($albums_table => 'a'),
-
-							'LEFT_JOIN'		=> array(
-								array(
-									'FROM'		=> array(USERS_TABLE => 'u'),
-									'ON'		=> 'u.user_id = a.album_user_id',
-								),
-							),
-
-							'WHERE'			=> 'a.album_user_id <> ' . (int) \phpbbgallery\core\block::PUBLIC_ALBUM . ' AND a.parent_id = 0',
-							'ORDER_BY'		=> 'a.album_id DESC',
-						);
-						$sql = $db->sql_build_query('SELECT', $sql_array);
-						$result = $db->sql_query_limit($sql, 1);
-						$newest_pgallery = $db->sql_fetchrow($result);
-						$db->sql_freeresult($result);
-
-						$phpbb_ext_gallery_config->set('newest_pega_user_id', $newest_pgallery['user_id']);
-						$phpbb_ext_gallery_config->set('newest_pega_username', $newest_pgallery['username']);
-						$phpbb_ext_gallery_config->set('newest_pega_user_colour', $newest_pgallery['user_colour']);
-						$phpbb_ext_gallery_config->set('newest_pega_album_id', $newest_pgallery['album_id']);
+						return false;
 					}
-					else
-					{
-						$phpbb_ext_gallery_config->set('newest_pega_user_id', 0);
-						$phpbb_ext_gallery_config->set('newest_pega_username', '');
-						$phpbb_ext_gallery_config->set('newest_pega_user_colour', '');
-						$phpbb_ext_gallery_config->set('newest_pega_album_id', 0);
-					}
+					$phpbb_container->get('profilefields.manager')->update_profile_field_data((int) $user->data['user_id'], array(
+						// An empty value hides the profile link to the deleted gallery.
+						'pf_gallery_palbum' => '',
+					));
+					return $db->get_transaction() && $phpbb_ext_gallery_core_album->resync_personals();
 				}
-			}
-			else
+				return true;
+			};
+			$errors = $manage->delete_album($album_id, 'delete', 'delete', 0, 0, $update_profile);
+			if (isset($errors['rollback']) && $db->get_transaction())
 			{
-				// Solve the left_id right_id problem
-				$delete_id = $right_id - ($left_id - 1);
-
-				$sql = 'UPDATE ' . $albums_table . "
-					SET left_id = left_id - $delete_id
-					WHERE left_id > $left_id
-						AND album_user_id = " . (int) $user->data['user_id'];
-				$db->sql_query($sql);
-
-				$sql = 'UPDATE ' . $albums_table . "
-					SET right_id = right_id - $delete_id
-					WHERE right_id > $right_id
-						AND album_user_id = ". (int) $user->data['user_id'];
-				$db->sql_query($sql);
+				// The normal footer calls sql_close(), which commits an open transaction.
+				$response = new \Symfony\Component\HttpFoundation\Response($errors['rollback'], 503, array('Content-Type' => 'text/plain; charset=UTF-8'));
+				$response->send();
+				exit_handler();
+			}
+			if ($errors && !isset($errors['cleanup']))
+			{
+				trigger_error(implode('<br />', $errors), E_USER_WARNING);
 			}
 
 			/**
@@ -910,30 +787,29 @@ class main_module
 			$vars = array('album_id', 'deleted_albums');
 			extract($phpbb_dispatcher->trigger_event('phpbbgallery.core.ucp.delete_album', compact($vars)));
 
-			$cache->destroy('sql', $albums_table);
 			$cache->destroy('sql', $comments_table);
 			$cache->destroy('sql', $images_table);
 			$cache->destroy('sql', $rates_table);
 			$cache->destroy('sql', $reports_table);
 			$cache->destroy('sql', $watch_table);
 			$cache->destroy('sql', $users_table);
-			$cache->destroy('_albums');
-			$phpbb_ext_gallery_core_auth->set_user_permissions('all', '');
+			if (isset($errors['cleanup']))
+			{
+				trigger_error($this->language->lang('GALLERY_DELETE_FILES_REMAIN'), E_USER_WARNING);
+			}
 
 			trigger_error($this->language->lang('DELETED_ALBUMS') . '<br /><br />
 				<a href="' . (($parent_id) ? $phpbb_gallery_url->append_sid('phpbb', 'ucp', 'i=-phpbbgallery-core-ucp-main_module&amp;mode=manage_albums&amp;action=manage&amp;parent_id=' . $parent_id) : $phpbb_gallery_url->append_sid('phpbb', 'ucp', 'i=-phpbbgallery-core-ucp-main_module&amp;mode=manage_albums')) . '">' . $this->language->lang('BACK_TO_PREV') . '</a>');
 		}
 		else
 		{
-			$album_id = $request->variable('album_id', 0);
-			$phpbb_ext_gallery_core_album->check_user($album_id);
-			confirm_box(false, 'DELETE_ALBUM', $s_hidden_fields);
+			confirm_box(false, 'DELETE_ALBUM', build_hidden_fields(array('album_id' => $album_id)));
 		}
 	}
 
 	function move_album()
 	{
-		global $cache, $db, $user, $phpbb_ext_gallery_core_album, $albums_table, $request, $phpbb_gallery_url, $users_table;
+		global $cache, $db, $user, $phpbb_ext_gallery_core_album, $albums_table, $request, $phpbb_gallery_url, $users_table, $phpbb_container;
 
 		$album_id = $request->variable('album_id', 0);
 		if (!check_link_hash($request->variable('hash', ''), 'ucp_gallery'))
@@ -1006,7 +882,7 @@ class main_module
 
 		$cache->destroy('sql', $albums_table);
 		$cache->destroy('sql', $users_table);
-		$cache->destroy('_albums');
+		$phpbb_container->get('phpbbgallery.core.cache')->destroy_albums();
 		$phpbb_gallery_url->redirect('phpbb', 'ucp', 'i=-phpbbgallery-core-ucp-main_module&amp;mode=manage_albums&amp;action=manage&amp;parent_id=' . $moving['parent_id']);
 	}
 
@@ -1082,6 +958,7 @@ class main_module
 			$template->assign_block_vars('album_row', array(
 				'ALBUM_ID'			=> $row['album_id'],
 				'ALBUM_NAME'		=> $row['album_name'],
+				'CHECKBOX_LABEL'	=> utf8_htmlspecialchars(htmlspecialchars_decode($row['album_name'], ENT_QUOTES)) . ' (#' . (int) $row['album_id'] . ')',
 				'U_VIEW_ALBUM'		=> $phpbb_gallery_url->show_album($row['album_id']),
 				'ALBUM_DESC'		=> generate_text_for_display($row['album_desc'], $row['album_desc_uid'], $row['album_desc_bitfield'], $row['album_desc_options']),
 
@@ -1090,15 +967,15 @@ class main_module
 				'UPLOADER'			=> (($row['album_type'] == (int) \phpbbgallery\core\block::TYPE_CONTEST) && ($row['contest_marked'] && !$phpbb_ext_gallery_core_auth->acl_check('m_status', $row['album_id'], $row['album_user_id']))) ? $this->language->lang('CONTEST_USERNAME') : get_username_string('full', $row['album_last_user_id'], $row['album_last_username'], $row['album_last_user_colour']),
 				'LAST_IMAGE_TIME'	=> $user->format_date($row['album_last_image_time']),
 				'LAST_IMAGE'		=> $row['album_last_image_id'],
-				'U_IMAGE'			=> $phpbb_gallery_url->show_image($row['image_id']),
+				'U_IMAGE'			=> $phpbb_gallery_url->show_image($row['album_last_image_id']),
 			));
 		}
 		$db->sql_freeresult($result);
 
 		// Subscribed images
 		$start				= $request->variable('start', 0);
-		$images_per_page	= $phpbb_ext_gallery_config->get('items_per_page');
-		$total_images		= 0;
+		$images_per_page	= max(1, (int) $phpbb_ext_gallery_config->get('items_per_page'));
+		$pagination			= $phpbb_container->get('pagination');
 
 		$sql = 'SELECT COUNT(w.image_id) as images
 			FROM ' . $watch_table . ' w
@@ -1109,9 +986,10 @@ class main_module
 		$result = $db->sql_query($sql);
 		$total_images = (int) $db->sql_fetchfield('images');
 		$db->sql_freeresult($result);
+		$start = $pagination->validate_start($start, $images_per_page, $total_images);
 
 		$sql_array = array(
-			'SELECT'		=> 'w.*, i.*, a.album_name, c.*',
+			'SELECT'		=> 'i.*, a.album_name, c.comment_time, c.comment_user_id, c.comment_username, c.comment_user_colour',
 			'FROM'			=> array($watch_table => 'w'),
 
 			'LEFT_JOIN'		=> array(
@@ -1131,6 +1009,7 @@ class main_module
 
 			'WHERE'			=> $db->sql_in_set('i.image_album_id', $viewable_albums, false, true) . '
 				AND w.image_id <> 0 AND w.user_id = ' . (int) $user->data['user_id'],
+			'ORDER_BY'		=> 'i.image_id ASC',
 		);
 		$sql = $db->sql_build_query('SELECT', $sql_array);
 		// sql_query() takes a cache time, not a limit: the list was cached and never paginated.
@@ -1143,16 +1022,19 @@ class main_module
 				'COMMENT'			=> $row['image_comments'],
 				'LAST_COMMENT_TIME'	=> $user->format_date($row['comment_time']),
 				'IMAGE_TIME'		=> $user->format_date($row['image_time']),
-				'UC_IMAGE_NAME'		=> $phpbb_ext_gallery_core_image->generate_link('image_name', $phpbb_ext_gallery_config->get('link_image_name'), $row['image_id'], $row['image_name'], $row['album_id']),
-				'UC_FAKE_THUMBNAIL'	=> $phpbb_ext_gallery_core_image->generate_link('fake_thumbnail', $phpbb_ext_gallery_config->get('link_thumbnail'), $row['image_id'], $row['image_name'], $row['album_id']),
+				'UC_IMAGE_NAME'		=> $phpbb_ext_gallery_core_image->generate_link('image_name', $phpbb_ext_gallery_config->get('link_image_name'), $row['image_id'], $row['image_name'], $row['image_album_id']),
+				'UC_FAKE_THUMBNAIL'	=> $phpbb_ext_gallery_core_image->generate_link('fake_thumbnail', $phpbb_ext_gallery_config->get('link_thumbnail'), $row['image_id'], $row['image_name'], $row['image_album_id']),
 				'ALBUM_NAME'		=> $row['album_name'],
 				'IMAGE_ID'			=> $row['image_id'],
+				'IMAGE_NAME'		=> $row['image_name'],
+				'CHECKBOX_LABEL'	=> utf8_htmlspecialchars(htmlspecialchars_decode($row['image_name'], ENT_QUOTES)) . ' (#' . (int) $row['image_id'] . ')',
 				'U_VIEW_ALBUM'		=> $phpbb_gallery_url->show_album($row['image_album_id']),
 				'U_IMAGE'			=> $phpbb_gallery_url->show_image($row['image_id']),
 			));
 		}
 		$db->sql_freeresult($result);
 
+		$pagination->generate_template_pagination($this->u_action, 'pagination', 'start', $total_images, $images_per_page, $start);
 		$template->assign_vars(array(
 			'S_MANAGE_SUBSCRIPTIONS'	=> true,
 			'S_UCP_ACTION'				=> $this->u_action,
@@ -1160,9 +1042,7 @@ class main_module
 			'L_TITLE'					=> $this->language->lang('UCP_GALLERY_WATCH'),
 			'L_TITLE_EXPLAIN'			=> $this->language->lang('YOUR_SUBSCRIPTIONS'),
 
-			//'PAGINATION'				=> generate_pagination($phpbb_ext_gallery->url->append_sid('phpbb', 'ucp', 'i=-phpbbgallery-core-ucp-main_module&amp;mode=manage_subscriptions'), $total_images, $images_per_page, $start),
-			//'PAGE_NUMBER'				=> on_page($total_images, $images_per_page, $start),
-			//'TOTAL_IMAGES'				=> $user->lang('VIEW_ALBUM_IMAGES', $total_images),
+			'TOTAL_IMAGES'				=> $this->language->lang('VIEW_ALBUM_IMAGES', $total_images),
 
 			'DISP_FAKE_THUMB'			=> true,
 			'FAKE_THUMB_SIZE'			=> $phpbb_ext_gallery_config->get('mini_thumbnail_size'),
