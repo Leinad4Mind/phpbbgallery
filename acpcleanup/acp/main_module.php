@@ -164,9 +164,10 @@ class main_module
 		if (confirm_box(true))
 		{
 			$message = array();
+			$recovery_warnings = array();
 			if ($missing_entries)
 			{
-				$message[] = $core_cleanup->delete_files($missing_entries, $move_to_import);
+				$message[] = $core_cleanup->delete_files($missing_entries, $move_to_import, $recovery_warnings);
 			}
 			if ($missing_sources)
 			{
@@ -227,6 +228,10 @@ class main_module
 			{
 				$text = $lang_key === 'SQL_ERROR_OCCURRED' ? $user->lang($lang_key, '', '') : $user->lang[$lang_key];
 				$message_string .= (($message_string) ? '<br />' : '') . $text;
+			}
+			foreach ($recovery_warnings as $warning)
+			{
+				$message_string .= '<br />' . $warning;
 			}
 
 			$failed = array_intersect($message, array('SQL_ERROR_OCCURRED', 'CLEAN_ENTRIES_FAILED', 'CLEAN_SOURCE_UNAVAILABLE', 'CLEAN_SOURCE_CHANGED', 'CLEAN_NO_ACTION', 'CLEAN_PRUNE_NO_PATTERN'));

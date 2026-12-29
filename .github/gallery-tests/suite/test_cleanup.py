@@ -310,9 +310,15 @@ class CleanupTest(unittest.TestCase):
     def test_replacement_without_hard_links_preserves_both_files(self):
         self.check_late_replacement(links=False)
 
-    def check_late_replacement(self, links):
+    def test_move_reports_occupied_import_name_after_recovery(self):
+        self.check_late_replacement(links=True, blocked='import')
+
+    def test_move_reports_extra_source_name_after_recovery(self):
+        self.check_late_replacement(links=True, blocked='source')
+
+    def check_late_replacement(self, links, blocked=''):
         f = self.f
-        source = f.source / 'replace.jpg'
+        source = f.source / 'replace & <photo>.jpg'
         image(source)
         data = source.read_bytes()
         doc = self.request_delete(self.form('entry'), **{'entry[]': [source.name], 'move_to_import': 1})
@@ -320,20 +326,23 @@ class CleanupTest(unittest.TestCase):
         helper = f.board.parent / 'race.php'
         helper.write_text(r"""<?php namespace phpbbgallery\acpcleanup;
             function swap_source($path) {
-                if (basename($path) === 'replace.jpg' && basename(dirname($path)) === 'source') {
+                if (basename($path) === 'replace & <photo>.jpg' && basename(dirname($path)) === 'source') {
                     file_put_contents($path . '.new', 'edited');
                     \rename($path . '.new', $path);
                 }
             }
             function unlink($path) {
                 swap_source($path);
+                if (basename(dirname($path)) === 'BLOCKED_DIRECTORY') {
+                    return false;
+                }
                 return \unlink($path);
             }
             function rename($path, $target) {
                 swap_source($path);
                 return \rename($path, $target);
             }
-        """)
+        """.replace('BLOCKED_DIRECTORY', blocked))
         try:
             result = confirm(f, doc)
         finally:
@@ -343,7 +352,22 @@ class CleanupTest(unittest.TestCase):
         self.assertIn('recovered-', result.text_content())
         if links:
             self.assertEqual(source.read_bytes(), b'edited')
-            self.assertIn(data, [p.read_bytes() for p in f.inbox.glob('*.jpg')])
+            recovered, = f.inbox.glob('recovered-*.jpg')
+            self.assertEqual(recovered.read_bytes(), data)
+            destination = f.inbox / source.name
+            if blocked == 'import':
+                self.assertIn('import directory', result.text_content())
+                self.assertTrue(destination.samefile(recovered))
+            elif blocked == 'source':
+                self.assertIn('source directory', result.text_content())
+                self.assertFalse(destination.exists())
+                recovered, = f.source.glob('recovered-*.jpg')
+                self.assertTrue(source.samefile(recovered))
+            if blocked:
+                self.assertIn(source.name, result.text_content())
+                self.assertIn(recovered.name, result.text_content())
+                self.assertFalse(result.xpath('//photo'))
+                self.assertEqual(self.admin_logs('clean_deletefiles'), [])
         else:
             self.assertFalse(source.exists())
             recovered, = f.source.glob('recovered-*.jpg')

@@ -169,7 +169,7 @@ class cleanup
 	 * A hard link reserves the new name without overwriting another file. Leave
 	 * the import in place if the filesystem cannot make or verify that link.
 	 */
-	private function keep_recovery_copy($destination, $copy, $complete)
+	private function keep_recovery_copy($destination, $copy, $complete, array &$aliases)
 	{
 		$suffix = $complete ? strrchr(rtrim($destination), '.') : '.part';
 		$recovery = dirname($destination) . '/recovered-' . bin2hex(random_bytes(16)) . $suffix;
@@ -178,7 +178,10 @@ class cleanup
 			clearstatcache();
 			if ($this->matches_file($copy, @lstat($recovery)) && $this->matches_file($copy, @lstat($destination)))
 			{
-				@unlink($destination);
+				if (!@unlink($destination))
+				{
+					$aliases['CLEAN_RECOVERY_IMPORT'] = basename($recovery);
+				}
 			}
 		}
 	}
@@ -187,7 +190,7 @@ class cleanup
 	 * Reserve the import name exclusively and verify the entire copy before
 	 * removing a source. Existing files and failed copies are never consumed.
 	 */
-	private function move_to_import($source, $destination, &$source_changed = false)
+	private function move_to_import($source, $destination, &$source_changed = false, array &$aliases = array())
 	{
 		$input = @fopen($source, 'rb');
 		if (!$input)
@@ -243,7 +246,10 @@ class cleanup
 						clearstatcache();
 						if ($this->matches_file($replacement, @lstat($claimed)) && $this->matches_file($replacement, @lstat($source)))
 						{
-							@unlink($claimed);
+							if (!@unlink($claimed))
+							{
+								$aliases['CLEAN_RECOVERY_SOURCE'] = basename($claimed);
+							}
 						}
 					}
 					$changed = true;
@@ -260,7 +266,7 @@ class cleanup
 		if ($changed || !$this->matches_source($stat, $source))
 		{
 			$source_changed = true;
-			$this->keep_recovery_copy($destination, $copy, $complete);
+			$this->keep_recovery_copy($destination, $copy, $complete, $aliases);
 		}
 		else
 		{
@@ -270,7 +276,7 @@ class cleanup
 		return false;
 	}
 
-	public function delete_files($filenames, $move_to_import = false)
+	public function delete_files($filenames, $move_to_import = false, array &$recovery_warnings = array())
 	{
 		$files = $this->unregistered_files();
 		$deleted = 0;
@@ -283,7 +289,13 @@ class cleanup
 			}
 			$file = $files[$name]['file'];
 			$source = $this->url->path('upload') . $file;
-			$removed = $move_to_import ? $this->move_to_import($source, $this->url->path('import') . $file, $source_changed) : @unlink($source);
+			$aliases = array();
+			$removed = $move_to_import ? $this->move_to_import($source, $this->url->path('import') . $file, $source_changed, $aliases) : @unlink($source);
+			// A later retry could remove a replacement. Report the two names for inspection.
+			foreach ($aliases as $key => $alias)
+			{
+				$recovery_warnings[] = $this->language->lang($key, $files[$name]['label'], $alias);
+			}
 			if ($removed)
 			{
 				$this->tool->delete_cache($file);
