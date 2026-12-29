@@ -14,11 +14,13 @@ namespace phpbbgallery\acpcleanup\acp;
 
 class main_module
 {
-	public string $u_action;
+	public $u_action;
+	public $tpl_name;
+	public $page_title;
 
 	public function main(string $id, string $mode): void
 	{
-		global $auth, $cache, $config, $db, $template, $request, $user, $phpEx, $phpbb_root_path, $phpbb_ext_gallery;
+		global $request, $user;
 
 		$user->add_lang_ext('phpbbgallery/core', array('gallery_acp', 'gallery'));
 		$this->tpl_name = 'gallery_cleanup';
@@ -27,7 +29,7 @@ class main_module
 
 		$submit = $request->is_set_post('submit');
 
-		if ($submit && !check_form_key('acp_gallery'))
+		if (($submit || $request->is_set_post('delete') || $request->is_set_post('prune') || $request->is_set_post('check_mode')) && !check_form_key('acp_gallery'))
 		{
 			trigger_error($user->lang('FORM_INVALID') . adm_back_link($this->u_action), E_USER_WARNING);
 		}
@@ -39,14 +41,11 @@ class main_module
 	/**
 	 * Cleanup gallery files and database entries
 	 *
-	 * @param array $missing_entries Files to clean
-	 * @param bool $move_to_import Whether to move files to import dir
-	 * @return array Messages about cleanup results
-	 * @throws \RuntimeException On file operation errors
+	 * @param bool $submit Whether to reassign missing authors
 	 */
 	public function cleanup(bool $submit = false): void
 	{
-		global $auth, $cache, $db, $template, $user, $phpbb_ext_gallery, $table_prefix, $phpbb_container, $request;
+		global $cache, $db, $template, $user, $table_prefix, $phpbb_container, $request;
 
 		$delete = $request->is_set_post('delete');
 		$prune = $request->is_set_post('prune');
@@ -60,7 +59,7 @@ class main_module
 		$prune_pattern = $request->variable('prune_pattern', array('' => ''), true);
 
 		$move_to_import = $request->variable('move_to_import', 0);
-		$new_author = $request->variable('new_author', '');
+		$new_author = $request->variable('new_author', '', true);
 
 		$gallery_album = $phpbb_container->get('phpbbgallery.core.album');
 		$core_cleanup = $phpbb_container->get('phpbbgallery.acpcleanup.cleanup');
@@ -68,16 +67,16 @@ class main_module
 		$gallery_config = $phpbb_container->get('phpbbgallery.core.config');
 		$gallery_url = $phpbb_container->get('phpbbgallery.core.url');
 
-		// Lets detect if ACP Import exists (find if directory is with RW access)
-		$acp_import_installed = false;
 		$acp_import_dir = $gallery_url->path('import');
-		if (file_exists($acp_import_dir) && is_writable($acp_import_dir))
-		{
-			$acp_import_installed = true;
-		}
+		$acp_import_installed = is_dir($acp_import_dir) && is_writable($acp_import_dir);
 		if ($prune && empty($prune_pattern))
 		{
-			$prune_pattern['image_album_id'] = implode(',', $request->variable('prune_album_ids', array(0)));
+			$album_ids = $request->variable('prune_album_ids', array(0));
+			if (!$album_ids)
+			{
+				trigger_error($user->lang['CLEAN_PRUNE_NO_PATTERN'] . adm_back_link($this->u_action), E_USER_WARNING);
+			}
+			$prune_pattern['image_album_id'] = implode(',', $album_ids);
 			if ($request->is_set_post('prune_username_check'))
 			{
 				$usernames = $request->variable('prune_usernames', '', true);
@@ -100,12 +99,14 @@ class main_module
 			}
 			if ($request->is_set_post('prune_time_check'))
 			{
-				$prune_time = explode('-', $request->variable('prune_time', ''));
-
-				if (sizeof($prune_time) == 3)
+				// image_time is unsigned. gmmktime would reinterpret 0030 as 2030.
+				$value = $request->variable('prune_time', '');
+				$cutoff = \DateTimeImmutable::createFromFormat('!Y-m-d', $value, new \DateTimeZone('UTC'));
+				if (!$cutoff || $cutoff->format('Y-m-d') !== $value || $cutoff->getTimestamp() < 0)
 				{
-					$prune_pattern['image_time'] = @gmmktime(0, 0, 0, (int) $prune_time[1], (int) $prune_time[2], (int) $prune_time[0]);
+					trigger_error($user->lang['CLEAN_PRUNE_NO_PATTERN'] . adm_back_link($this->u_action), E_USER_WARNING);
 				}
+				$prune_pattern['image_time'] = $cutoff->getTimestamp();
 			}
 			if ($request->is_set_post('prune_comments_check'))
 			{
@@ -134,41 +135,30 @@ class main_module
 
 		if ($submit)
 		{
-			$user_id = 1;
-			if ($new_author)
+			$sql = 'SELECT user_id, username, username_clean, user_colour
+				FROM ' . USERS_TABLE . '
+				WHERE ' . ($new_author === '' ? 'user_id = ' . (int) ANONYMOUS : "username_clean = '" . $db->sql_escape(utf8_clean_string($new_author)) . "'");
+			$result = $db->sql_query($sql);
+			$author = $db->sql_fetchrow($result);
+			$db->sql_freeresult($result);
+			if (!$author)
 			{
-				$user_id = 0;
-				if (!function_exists('user_get_id_name'))
-				{
-					$gallery_url->_include('functions_user', 'phpbb');
-				}
-				user_get_id_name($user_id, $new_author);
-				if (is_array($user_id) && !empty($user_id))
-				{
-					$user_id = $user_id[0];
-				}
-				if (!$user_id)
-				{
-					trigger_error($user->lang('CLEAN_USER_NOT_FOUND', $new_author) . adm_back_link($this->u_action), E_USER_WARNING);
-				}
+				trigger_error($user->lang['CLEAN_USER_NOT_FOUND'] . adm_back_link($this->u_action), E_USER_WARNING);
 			}
-			if ($missing_authors)
+
+			if ($author['user_id'] == ANONYMOUS)
 			{
-				$sql = 'UPDATE ' . $table_prefix . 'gallery_images
-					SET image_user_id = ' . $user_id . ",
-						image_user_colour = ''
-					WHERE " . $db->sql_in_set('image_id', $missing_authors);
-				$db->sql_query($sql);
+				$author['username'] = $user->lang['GUEST'];
+				$author['username_clean'] = utf8_clean_string($author['username']);
 			}
-			if ($missing_comments)
+			if (!$core_cleanup->change_author($author, $missing_authors, $missing_comments))
 			{
-				$sql = 'UPDATE ' . $table_prefix . 'gallery_comments
-					SET comment_user_id = ' . $user_id . ",
-						comment_user_colour = ''
-					WHERE " . $db->sql_in_set('comment_id', $missing_comments);
-				$db->sql_query($sql);
+				trigger_error($user->lang['CLEAN_NO_ACTION'] . adm_back_link($this->u_action), E_USER_WARNING);
 			}
-			trigger_error($user->lang['CLEAN_CHANGED'] . adm_back_link($this->u_action));
+			$cache->destroy('sql', $table_prefix . 'gallery_albums');
+			$cache->destroy('sql', $table_prefix . 'gallery_comments');
+			$cache->destroy('sql', $table_prefix . 'gallery_images');
+			trigger_error($user->lang('CLEAN_CHANGED', $author['username']) . adm_back_link($this->u_action));
 		}
 
 		if (confirm_box(true))
@@ -176,22 +166,18 @@ class main_module
 			$message = array();
 			if ($missing_entries)
 			{
-				if ($acp_import_installed && $move_to_import)
-				{
-					foreach ($missing_entries as $entry)
-					{
-						copy($gallery_url->path('upload') . '/' . $entry, $gallery_url->path('import') . '/' . $entry);
-					}
-				}
-				$message[] = $core_cleanup->delete_files($missing_entries);
+				$message[] = $core_cleanup->delete_files($missing_entries, $move_to_import);
 			}
 			if ($missing_sources)
 			{
-				$message[] = $core_cleanup->delete_images($missing_sources);
+				$message[] = $core_cleanup->delete_images($missing_sources, $removed);
+				// The same photo can appear in both lists. A restored file may
+				// still have a missing author, so exclude only actual deletions.
+				$missing_authors = array_diff($missing_authors, array_keys($removed));
 			}
 			if ($missing_authors)
 			{
-				$message[] = $core_cleanup->delete_author_images($missing_entries);
+				$message[] = $core_cleanup->delete_author_images($missing_authors);
 			}
 			if ($missing_comments)
 			{
@@ -199,11 +185,13 @@ class main_module
 			}
 			if ($missing_personals || $personals_bad)
 			{
-				$message = array_merge($message, $core_cleanup->delete_pegas($personals_bad, $missing_personals));
-
-				// Only do this, when we changed something about the albums
-				$cache->destroy('_albums');
-				$gallery_auth->set_user_permissions('all', '');
+				$deleted = $core_cleanup->delete_pegas($personals_bad, $missing_personals);
+				if ($deleted)
+				{
+					$message = array_merge($message, $deleted);
+					$phpbb_container->get('phpbbgallery.core.cache')->destroy_albums();
+					$gallery_auth->set_user_permissions('all', '');
+				}
 			}
 			if ($prune_pattern)
 			{
@@ -218,7 +206,8 @@ class main_module
 			// Make sure the overall image & comment count is correct...
 			$sql = 'SELECT COUNT(image_id) AS num_images, SUM(image_comments) AS num_comments
 				FROM ' . $table_prefix . 'gallery_images
-				WHERE image_status <> ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED;
+				WHERE image_status <> ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED . '
+					AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
 			$result = $db->sql_query($sql);
 			$row = $db->sql_fetchrow($result);
 			$db->sql_freeresult($result);
@@ -236,10 +225,12 @@ class main_module
 			$message_string = '';
 			foreach ($message as $lang_key)
 			{
-				$message_string .= (($message_string) ? '<br />' : '') . $user->lang[$lang_key];
+				$text = $lang_key === 'SQL_ERROR_OCCURRED' ? $user->lang($lang_key, '', '') : $user->lang[$lang_key];
+				$message_string .= (($message_string) ? '<br />' : '') . $text;
 			}
 
-			trigger_error($message_string . adm_back_link($this->u_action));
+			$failed = array_intersect($message, array('SQL_ERROR_OCCURRED', 'CLEAN_ENTRIES_FAILED', 'CLEAN_SOURCE_UNAVAILABLE', 'CLEAN_SOURCE_CHANGED', 'CLEAN_NO_ACTION', 'CLEAN_PRUNE_NO_PATTERN'));
+			trigger_error($message_string . adm_back_link($this->u_action), $failed ? E_USER_WARNING : E_USER_NOTICE);
 		}
 		else if ($delete || $prune || ($request->is_set_post('cancel')))
 		{
@@ -256,11 +247,10 @@ class main_module
 				}
 				if ($missing_entries)
 				{
-					$clean_gallery_confirm = $user->lang['CONFIRM_CLEAN_ENTRIES'] . '<br />' . $clean_gallery_confirm;
+					$clean_gallery_confirm = $user->lang[$move_to_import ? 'CONFIRM_MOVE_ENTRIES' : 'CONFIRM_CLEAN_ENTRIES'] . '<br />' . $clean_gallery_confirm;
 				}
 				if ($missing_authors)
 				{
-					$core_cleanup->delete_author_images($missing_authors);
 					$clean_gallery_confirm = $user->lang['CONFIRM_CLEAN_AUTHORS'] . '<br />' . $clean_gallery_confirm;
 				}
 				if ($missing_comments)
@@ -269,6 +259,7 @@ class main_module
 				}
 				if ($personals_bad || $missing_personals)
 				{
+					$personals_bad_names = $missing_personals_names = array();
 					$sql = 'SELECT album_name, album_user_id
 						FROM ' . $table_prefix . 'gallery_albums
 						WHERE ' . $db->sql_in_set('album_user_id', array_merge($missing_personals, $personals_bad));
@@ -306,10 +297,20 @@ class main_module
 			}
 		}
 
-		$requested_source = array();
+		$check_mode = $request->variable('check_mode', '');
+		if (in_array($check_mode, array('source', 'entry'), true) && !$core_cleanup->source_available())
+		{
+			trigger_error($user->lang['CLEAN_SOURCE_UNAVAILABLE'] . adm_back_link($this->u_action), E_USER_WARNING);
+		}
+		// Old GET links can still preview the scan. Only a form submission
+		// with a valid token may persist changes to the missing-file flag.
+		$save_scan = $request->is_set_post('check_mode');
+		$changed_sources = array();
+		// Incomplete uploads are still being edited and cannot be cleaned here.
 		$sql_array = array(
 			'SELECT'		=> 'i.image_id, i.image_name, i.image_filemissing, i.image_filename, i.image_username, u.user_id',
 			'FROM'			=> array($table_prefix . 'gallery_images' => 'i'),
+			'WHERE'			=> 'i.image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN,
 
 			'LEFT_JOIN'		=> array(
 				array(
@@ -322,6 +323,15 @@ class main_module
 		$result = $db->sql_query($sql);
 		while ($row = $db->sql_fetchrow($result))
 		{
+			if ($check_mode === 'source')
+			{
+				$missing = (int) !file_exists($gallery_url->path('upload') . $row['image_filename']);
+				if ($save_scan && $missing != $row['image_filemissing'])
+				{
+					$changed_sources[$missing][] = (int) $row['image_id'];
+				}
+				$row['image_filemissing'] = $missing;
+			}
 			if ($row['image_filemissing'])
 			{
 				$template->assign_block_vars('sourcerow', array(
@@ -336,64 +346,27 @@ class main_module
 					'AUTHOR_NAME'	=> $row['image_username'],
 				));
 			}
-			$requested_source[] = $row['image_filename'];
 		}
 		$db->sql_freeresult($result);
 
-		$check_mode = $request->variable('check_mode', '');
-		if ($check_mode == 'source')
+		foreach ($changed_sources as $missing => $image_ids)
 		{
-			$source_missing = array();
-
-			// Reset the status: a image might have been viewed without file but the file is back
 			$sql = 'UPDATE ' . $table_prefix . 'gallery_images
-				SET image_filemissing = 0';
+				SET image_filemissing = ' . (int) $missing . '
+				WHERE ' . $db->sql_in_set('image_id', $image_ids) . '
+					AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
 			$db->sql_query($sql);
-
-			$sql = 'SELECT image_id, image_filename, image_filemissing
-				FROM ' . $table_prefix . 'gallery_images';
-			$result = $db->sql_query($sql);
-			while ($row = $db->sql_fetchrow($result))
-			{
-				if (!file_exists($gallery_url->path('upload') . $row['image_filename']))
-				{
-					$source_missing[] = $row['image_id'];
-				}
-			}
-			$db->sql_freeresult($result);
-
-			if ($source_missing)
-			{
-				$sql = 'UPDATE ' . $table_prefix . "gallery_images
-					SET image_filemissing = 1
-					WHERE " . $db->sql_in_set('image_id', $source_missing);
-				$db->sql_query($sql);
-			}
 		}
 
-		if ($check_mode == 'entry')
+		if ($check_mode === 'entry')
 		{
-			$directory = $gallery_url->path('upload');
-			$handle = opendir($directory);
-			while ($file = readdir($handle))
+			foreach ($core_cleanup->unregistered_files() as $key => $file)
 			{
-				if (!is_dir($directory . $file) &&
-				 ((substr(strtolower($file), '-5') == '.webp') || (substr(strtolower($file), '-4') == '.png') || (substr(strtolower($file), '-4') == '.gif') || (substr(strtolower($file), '-4') == '.jpg') || (substr(strtolower($file), '-5') == '.jpeg')) &&
-				 ((substr(strtolower($file), '-8') <> '_wm.webp') && (substr(strtolower($file), '-7') <> '_wm.png') && (substr(strtolower($file), '-7') <> '_wm.gif') && (substr(strtolower($file), '-7') <> '_wm.jpg') && (substr(strtolower($file), '-8') <> '_wm.jpeg'))
-				 && !in_array($file, $requested_source)
-				)
-				{
-					if ((strpos($file, 'image_not_exist') !== false) || (strpos($file, 'not_authorised') !== false) || (strpos($file, 'no_hotlinking') !== false))
-					{
-						continue;
-					}
-
-					$template->assign_block_vars('entryrow', array(
-						'FILE_NAME'				=> utf8_encode($file),
-					));
-				}
+				$template->assign_block_vars('entryrow', array(
+					'FILE_KEY'	=> $key,
+					'FILE_NAME'	=> $file['label'],
+				));
 			}
-			closedir($handle);
 		}
 
 		$sql_array = array(
@@ -492,7 +465,6 @@ class main_module
 			'ACP_GALLERY_TITLE'				=> $user->lang['ACP_GALLERY_CLEANUP'],
 			'ACP_GALLERY_TITLE_EXPLAIN'		=> $user->lang['ACP_GALLERY_CLEANUP_EXPLAIN'],
 			'ACP_IMPORT_INSTALLED'	=> $acp_import_installed,
-			'CHECK_SOURCE'			=> $this->u_action . '&amp;check_mode=source',
 			'CHECK_ENTRY'			=> $this->u_action . '&amp;check_mode=entry',
 
 			'U_FIND_USERNAME'		=> $gallery_url->append_sid('phpbb', 'memberlist', 'mode=searchuser&amp;form=acp_gallery&amp;field=prune_usernames'),

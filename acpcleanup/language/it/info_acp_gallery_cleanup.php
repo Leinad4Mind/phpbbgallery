@@ -27,25 +27,30 @@ if (empty($lang) || !is_array($lang))
 $lang = array_merge($lang, [
 	'ACP_GALLERY_CLEANUP'				=> 'Pulisci galleria',
 
-	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Puoi cancellare alcuni rimasugli, da qui.',
+	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Puoi cancellare alcuni rimasugli, da qui. I caricamenti incompleti vengono ignorati, salvo in caso di eliminazione dell’intera galleria personale.',
 
 	'CLEAN_AUTHORS_DONE'			=> 'Immagini senza un autore valido cancellate.',
-	'CLEAN_CHANGED'					=> 'Modificato autore a "Ospite“.',
+	'CLEAN_CHANGED'					=> 'Autore modificato in «%s».',
 	'CLEAN_COMMENTS_DONE'			=> 'Commenti senza un autore valido cancellati.',
 	'CLEAN_ENTRIES_DONE'			=> 'File privi di voce in database cancellati.',
+	'CLEAN_ENTRIES_MOVED'			=> 'File spostati nella cartella di importazione.',
+	'CLEAN_ENTRIES_FAILED'			=> 'Non è stato possibile elaborare alcuni file. I relativi originali sono stati conservati. Controlla le cartelle di origine e di importazione prima di riprovare.',
 	'CLEAN_GALLERY'					=> 'Pulisci galleria',
 	'CLEAN_GALLERY_ABORT'			=> 'Ferma pulizia!',
-	'CLEAN_NO_ACTION'				=> 'Nessuna azione completata. Qualcosa e\' andato storto!',
+	'CLEAN_NO_ACTION'				=> 'Nessun elemento idoneo trovato. Controlla la selezione e ripeti la ricerca.',
 	'CLEAN_PERSONALS_DONE'			=> 'Album personali senza valido proprietario cancellati.',
 	'CLEAN_PERSONALS_BAD_DONE'		=> 'Album personali degli utenti selezionati cancellati.',
 	'CLEAN_PRUNE_DONE'				=> 'Immagini cancellate automaticamente con successo.',
 	'CLEAN_PRUNE_NO_PATTERN'		=> 'Nessun modello di ricerca.',
+	'CLEAN_SOURCE_CHANGED'			=> 'Un file di origine è stato modificato o è scomparso durante lo spostamento. Cerca i file e le eventuali copie con nome recovered-* in entrambe le cartelle. Se un file da importare ha ancora lo stesso nome di un file di origine, rinomina il file da importare prima di riprovare.',
+	'CLEAN_SOURCE_UNAVAILABLE'		=> 'La cartella di origine della galleria non è disponibile. Verifica che esista e sia leggibile prima di riprovare.',
 	'CLEAN_SOURCES_DONE'			=> 'Immagini senza file cancellate.',
 
 	'CONFIRM_CLEAN'					=> 'Questo passo non puo\' essere annullato!',
 	'CONFIRM_CLEAN_AUTHORS'			=> 'Cancellare immagini senza autore valido?',
 	'CONFIRM_CLEAN_COMMENTS'		=> 'Cancellare commenti senza autore valido?',
 	'CONFIRM_CLEAN_ENTRIES'			=> 'Cancellare file senza voce in database?',
+	'CONFIRM_MOVE_ENTRIES'			=> 'Spostare i file selezionati nella cartella di importazione? I file esistenti saranno conservati.',
 	'CONFIRM_CLEAN_PERSONALS'		=> 'Cancellare album personali senza un valido proprietario?<br /><strong>» %s</strong>',
 	'CONFIRM_CLEAN_PERSONALS_BAD'	=> 'Cancellare album personali degli utenti selezionati?<br /><strong>» %s</strong>',
 	'CONFIRM_CLEAN_SOURCES'			=> 'Cancellare immagini senza file?',
@@ -81,5 +86,4 @@ $lang = array_merge($lang, [
 	'CLEAN_USER_NOT_FOUND'	=> 'L\'utente selezionato non esiste!',
 
 	'GALLERY_CORE_NOT_FOUND'		=> 'L\'estensione phpBB Gallery Core deve essere prima installata e abilitata.',
-	'EXTENSION_ENABLE_SUCCESS'		=> 'L\'estensione è stata abilitata con successo.',
 ]);
