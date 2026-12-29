@@ -48,6 +48,11 @@ $lang = array_merge($lang, [
 	'IMPORT_AMBIGUOUS_FILENAME'		=> 'Several files in the import folder have the name “%s”. Move all but the file you want to another folder, then reload this page.',
 	'IMPORT_RESUMED_COUNT'			=> 'The old log cannot establish the previous total. The count includes only images imported since this batch resumed.',
 	'IMPORT_CHECK_STATUS'			=> 'The database did not confirm the import. Reload this page to check the batch and resume safely.',
+	'IMPORT_CHECKPOINT_REMAINS'		=> 'The import could not remove “%s” from the import folder. Check this file before trying again.',
+	'IMPORT_CLEANUP_PENDING'		=> 'Some selected images are already imported. Finish cleaning up the previous batch first.',
+	'IMPORT_ORIGINAL_REMAINS'		=> '“%s” was already imported. Check the original and the saved photo, then reload this page to retry cleanup.',
+	'IMPORT_REJECTED_REMAINS'		=> 'Could not remove the rejected copy “%2$s” of “%1$s” from the upload folder. Check the file and permissions, then reload this page.',
+	'IMPORT_RETRY_CLEANUP'			=> 'Retry cleanup for batch %s',
 	'IMPORT_IN_PROGRESS'			=> 'This import batch is already being processed.',
 	'MISSING_IMPORT_SCHEMA'			=> 'The specified import-schema (%s) could not be found.',
 

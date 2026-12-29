@@ -18,6 +18,10 @@ class main_module
 	public $tpl_name;
 	public $page_title;
 
+	private $schema_residue;
+	private $cancelled_checkpoint;
+	private $rejected_copies = array();
+
 	function main($id, $mode)
 	{
 		global $user, $phpbb_container, $gallery_url, $gallery_config, $gallery_album;
@@ -78,6 +82,7 @@ class main_module
 				trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
 			}
 
+			$this->check_selection($images);
 			$album_id = $request->variable('album_id', 0);
 			$creating_album = false;
 			if ($request->is_set_post('users_pega'))
@@ -124,7 +129,7 @@ class main_module
 				'filename'		=> $request->variable('filename', '') === 'filename',
 				'images'		=> array_values(array_unique($images)),
 				'errors'		=> array(),
-			));
+			), null, $created);
 			if (!$import_schema || ($creating_album && !$this->commit_personal_album()))
 			{
 				if ($creating_album && $db->get_transaction())
@@ -133,16 +138,26 @@ class main_module
 				}
 				if ($import_schema)
 				{
-					@unlink($gallery_url->path('import') . $import_schema . '.json');
+					$this->discard_checkpoint($gallery_url->path('import') . $import_schema . '.json', $created);
 				}
-				trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
+				$this->schema_failure();
 			}
 
 			meta_refresh(2, $this->u_action . "&amp;import_schema=$import_schema");
 			trigger_error('IMPORT_SCHEMA_CREATED');
 		}
 
-		foreach ($this->import_files() as $key => $file)
+		$files = $this->import_files();
+		$has_files = !empty($files);
+		foreach ($this->cleanup_receipts() as $token => $reserved)
+		{
+			$files = array_diff_key($files, $reserved);
+			$template->assign_block_vars('cleanup', array(
+				'U_RETRY'	=> $this->u_action . '&amp;import_schema=' . $token,
+				'LABEL'		=> $user->lang('IMPORT_RETRY_CLEANUP', substr($token, 0, 8)),
+			));
+		}
+		foreach ($files as $key => $file)
 		{
 			$template->assign_block_vars('imagerow', array(
 				'FILE_KEY'	=> $key,
@@ -154,7 +169,7 @@ class main_module
 			'S_IMPORT_IMAGES'				=> true,
 			'ACP_GALLERY_TITLE'				=> $user->lang['ACP_IMPORT_ALBUMS'],
 			'ACP_GALLERY_TITLE_EXPLAIN'		=> $user->lang['ACP_IMPORT_ALBUMS_EXPLAIN'],
-			'L_IMPORT_DIR_EMPTY'			=> sprintf($user->lang['IMPORT_DIR_EMPTY'], $gallery_url->path('import')),
+			'L_IMPORT_DIR_EMPTY'			=> $has_files ? $user->lang['IMPORT_CLEANUP_PENDING'] : sprintf($user->lang['IMPORT_DIR_EMPTY'], $gallery_url->path('import')),
 			'S_ALBUM_IMPORT_ACTION'			=> $this->u_action,
 			'S_SELECT_IMPORT' 				=> $gallery_album->get_albumbox(false, 'album_id', false, false, false, (int) \phpbbgallery\core\block::PUBLIC_ALBUM, (int) \phpbbgallery\core\block::TYPE_UPLOAD),
 			'U_FIND_USERNAME'				=> $gallery_url->append_sid('phpbb', 'memberlist', 'mode=searchuser&amp;form=acp_gallery&amp;field=username&amp;select_single=true'),
@@ -206,7 +221,7 @@ class main_module
 	 * Resolve selections against the actual directory entries. Preserve the bytes of
 	 * legacy and decomposed filenames even when phpBB normalises submitted UTF-8.
 	 */
-	private function import_files()
+	private function import_files($cleanup = false)
 	{
 		global $gallery_config;
 
@@ -215,7 +230,7 @@ class main_module
 		{
 			$extension = strtolower(rtrim($entry->getExtension()));
 			$extension = ($extension === 'jpeg') ? 'jpg' : $extension;
-			if (!in_array($extension, array('jpg', 'png', 'gif', 'webp'), true) || !$gallery_config->get('allow_' . $extension) ||
+			if (!in_array($extension, array('jpg', 'png', 'gif', 'webp'), true) || (!$cleanup && !$gallery_config->get('allow_' . $extension)) ||
 				$entry->isLink() || !$entry->isFile())
 			{
 				continue;
@@ -232,7 +247,7 @@ class main_module
 	 * Each redirect gets an exclusive, single-use progress file. A short write
 	 * must not replace the previous checkpoint or produce a success redirect.
 	 */
-	private function create_import_schema($batch, $token = null)
+	private function create_import_schema($batch, $token = null, &$created = null)
 	{
 		global $gallery_url;
 
@@ -245,12 +260,125 @@ class main_module
 		}
 
 		$written = @fwrite($fp, $data) === strlen($data) && @fflush($fp);
+		$created = fstat($fp);
 		if (!@fclose($fp) || !$written)
 		{
-			@unlink($path);
+			$this->discard_checkpoint($path, $created);
 			return false;
 		}
 		return $token;
+	}
+
+	/** Never truncate a different file which has taken the checkpoint's name. */
+	private function discard_checkpoint($path, $created)
+	{
+		clearstatcache(true, $path);
+		$current = @lstat($path);
+		if (!$current)
+		{
+			return;
+		}
+		if ($created && !is_link($path) && $this->same_file($created, $current))
+		{
+			if (@unlink($path))
+			{
+				return;
+			}
+			// A read-only directory can still contain a writable file.
+			$fp = @fopen($path, 'r+b');
+			if ($fp)
+			{
+				if (@flock($fp, LOCK_EX | LOCK_NB, $busy) && $this->same_file($created, fstat($fp)))
+				{
+					if (@ftruncate($fp, 0))
+					{
+						$this->schema_residue = basename($path);
+						fclose($fp);
+						return;
+					}
+				}
+				fclose($fp);
+			}
+		}
+		$this->schema_residue = basename($path);
+		$this->cancelled_checkpoint = $created;
+	}
+
+	private function same_file($expected, $actual)
+	{
+		if (!$actual || $expected['ino'] !== $actual['ino'])
+		{
+			return false;
+		}
+		// On older Windows builds fstat and lstat can report different devices.
+		if (DIRECTORY_SEPARATOR === '\\' && !$expected['ino'])
+		{
+			return $expected['ctime'] === $actual['ctime'] && $expected['size'] === $actual['size'];
+		}
+		return $expected['dev'] === $actual['dev'];
+	}
+
+	private function schema_failure($record_cancellation = true)
+	{
+		global $db, $user;
+
+		// Even a complete JSON left behind by a failed flush must never start a batch.
+		// Wait for the album rollback before recording the cancellation.
+		if ($record_cancellation && $this->cancelled_checkpoint)
+		{
+			$db->sql_query('INSERT INTO ' . CONFIG_TEXT_TABLE . ' ' . $db->sql_build_array('INSERT', array(
+				'config_name'	=> 'phpbbgallery_import_' . basename($this->schema_residue, '.json'),
+				'config_value'	=> json_encode(array('cancelled' => $this->cancelled_checkpoint, 'originals' => array())),
+			)));
+		}
+
+		$message = $user->lang('IMPORT_SCHEMA_FAILED');
+		if ($this->schema_residue)
+		{
+			$message .= '<br />' . $user->lang('IMPORT_CHECKPOINT_REMAINS', $this->schema_residue);
+		}
+		trigger_error($message . adm_back_link($this->u_action), E_USER_WARNING);
+	}
+
+	/** Committed groups retain their receipt until their files have been cleaned up. */
+	private function cleanup_receipts()
+	{
+		global $db;
+
+		$sql = 'SELECT config_name, config_value FROM ' . CONFIG_TEXT_TABLE . '
+			WHERE config_name ' . $db->sql_like_expression('phpbbgallery_import_' . $db->get_any_char());
+		$result = $db->sql_query($sql);
+		$receipts = array();
+		while ($row = $db->sql_fetchrow($result))
+		{
+			$receipt = json_decode($row['config_value'], true);
+			if (isset($receipt['originals']) && is_array($receipt['originals']) &&
+				preg_match('/^phpbbgallery_import_([a-f0-9]{32})$/D', $row['config_name'], $match))
+			{
+				$receipts[$match[1]] = $receipt['originals'];
+			}
+		}
+		$db->sql_freeresult($result);
+		return $receipts;
+	}
+
+	/** Also check stale forms and batches queued before the first import finished. */
+	private function check_selection($keys)
+	{
+		global $user;
+
+		if (empty($keys))
+		{
+			return;
+		}
+		$selected = array_flip($keys);
+		foreach ($this->cleanup_receipts() as $reserved)
+		{
+			if (array_intersect_key($reserved, $selected))
+			{
+				trigger_error($user->lang('IMPORT_CLEANUP_PENDING') . adm_back_link($this->u_action), E_USER_WARNING);
+			}
+		}
 	}
 
 	private function process_import($token)
@@ -293,8 +421,30 @@ class main_module
 			$db->sql_freeresult($result);
 
 			$pending = $row && preg_match('/^pending:([a-f0-9]{32})$/D', $row['config_value'], $match);
+			$receipt = $row && !$pending ? json_decode($row['config_value'], true) : null;
+			if (isset($receipt['cancelled']))
+			{
+				if ($fp)
+				{
+					fclose($fp);
+					$fp = null;
+				}
+				$this->discard_checkpoint($path, $receipt['cancelled']);
+				if (!$this->schema_residue)
+				{
+					$db->sql_query('DELETE FROM ' . CONFIG_TEXT_TABLE . " WHERE config_name = '$receipt_key'");
+				}
+				$this->schema_failure(false);
+			}
 			$files = $keys = array();
-			if ($contents !== '')
+			// New receipts identify every outstanding original independently of
+			// the JSON file, even if an administrator changed the allowed formats.
+			if (isset($receipt['rejected'], $receipt['originals']) && is_array($receipt['originals']))
+			{
+				$keys = array_keys($receipt['originals']);
+				$files = empty($keys) ? array() : $this->import_files(true);
+			}
+			else if ($contents !== '')
 			{
 				$files = $this->import_files();
 				if ($legacy && !is_link($log) && is_file($log))
@@ -326,21 +476,18 @@ class main_module
 
 			if (!$row || $pending)
 			{
+				$this->check_selection($keys);
 				$receipt = $this->import_group($receipt_key, $batch, $keys, $files, $pending ? $match[1] : '', $fp, $log_digest);
 				if ($receipt === null)
 				{
 					trigger_error($user->lang('IMPORT_CHECK_STATUS') . adm_back_link($this->u_action), E_USER_WARNING);
 				}
 			}
-			else
-			{
-				$receipt = json_decode($row['config_value'], true);
-			}
 			if (!isset($receipt['originals'], $receipt['errors'], $receipt['next']) ||
 				!is_array($receipt['originals']) || !is_array($receipt['errors']) ||
 				!is_string($receipt['next']) || ($receipt['next'] !== '' && !preg_match('/^[a-f0-9]{32}$/D', $receipt['next'])))
 			{
-				trigger_error($user->lang('IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
+				$this->schema_failure();
 			}
 
 			// Earlier receipts contained only the delta for this group.
@@ -351,15 +498,18 @@ class main_module
 				$receipt['errors'] = array_merge($batch['errors'] ?? array(), $receipt['errors']);
 			}
 			$next = $receipt['next'];
-			// A different photo may now occupy the same import path.
-			foreach ($receipt['originals'] as $key => $original)
+			// Persist only outstanding files. A retry must leave new arrivals at
+			// previously cleaned paths alone, even after a partial failure.
+			$before = $receipt;
+			$warnings = $this->cleanup_group($receipt, $files, $keys);
+			if ($before !== $receipt)
 			{
-				if (isset($files[$key], $original['stored'], $original['digest']) && in_array($key, $keys, true) &&
-					is_file($gallery_url->path('upload') . $original['stored']) &&
-					@hash_file('sha256', $files[$key]['path']) === $original['digest'])
-				{
-					@unlink($files[$key]['path']);
-				}
+				$db->sql_query('UPDATE ' . CONFIG_TEXT_TABLE . " SET config_value = '" . $db->sql_escape(json_encode($receipt)) . "'
+					WHERE config_name = '$receipt_key'");
+			}
+			if (!empty($warnings))
+			{
+				trigger_error(implode('<br />', $warnings) . adm_back_link($this->u_action), E_USER_WARNING);
 			}
 			// Invalidate under lock for callers that already opened this checkpoint.
 			$invalidated = $contents === '' || @ftruncate($fp, 0);
@@ -404,6 +554,79 @@ class main_module
 		trigger_error($notice . $user->lang('IMPORT_FINISHED', $receipt['done_images']) . adm_back_link($this->u_action));
 	}
 
+	private function fingerprint($path)
+	{
+		clearstatcache(true, $path);
+		$stat = @lstat($path);
+		if (!$stat || is_link($path) || !is_file($path))
+		{
+			return false;
+		}
+		$digest = @hash_file('sha256', $path);
+		return $digest === false ? false : array(
+			'dev' => $stat['dev'], 'ino' => $stat['ino'], 'ctime' => $stat['ctime'], 'size' => $stat['size'], 'digest' => $digest,
+		);
+	}
+
+	/** A retry consumes only the verified original, never a later replacement. */
+	private function cleanup_group(&$receipt, $files, $keys)
+	{
+		global $gallery_url, $user;
+
+		$warnings = $originals = $rejected = array();
+		foreach ($receipt['originals'] as $key => $original)
+		{
+			if (!isset($files[$key], $original['stored'], $original['digest']) || !in_array($key, $keys, true))
+			{
+				continue;
+			}
+			$path = $files[$key]['path'];
+			$stored = $gallery_url->path('upload') . $original['stored'];
+			$copy_ok = !is_link($stored) && is_file($stored) &&
+				(!isset($original['stored_digest']) || @hash_file('sha256', $stored) === $original['stored_digest']);
+			$current = $this->fingerprint($path);
+			if ($current && ($current['digest'] !== $original['digest'] ||
+				(isset($original['ino']) && !$this->same_file($original, $current))))
+			{
+				continue;
+			}
+			if (!$current || !$copy_ok || !@unlink($path))
+			{
+				$originals[$key] = $original;
+				$warnings[] = $user->lang('IMPORT_ORIGINAL_REMAINS', $files[$key]['label']);
+			}
+		}
+		foreach ($receipt['rejected'] ?? array() as $filename => $copy)
+		{
+			if (!preg_match('/^[a-f0-9]{32}\.(jpg|png|gif|webp)$/D', $filename))
+			{
+				continue;
+			}
+			$path = $gallery_url->path('upload') . $filename;
+			if (!is_file($path))
+			{
+				continue;
+			}
+			$current = $this->fingerprint($path);
+			if ($current && $copy['identity'] && ($copy['identity']['digest'] !== $current['digest'] ||
+				!$this->same_file($copy['identity'], $current)))
+			{
+				continue;
+			}
+			if (!$current || !$copy['identity'] || !@unlink($path))
+			{
+				$rejected[$filename] = $copy;
+				$warnings[] = $user->lang('IMPORT_REJECTED_REMAINS', $copy['name'], $filename);
+			}
+		}
+		if (isset($receipt['rejected']))
+		{
+			$receipt['originals'] = $originals;
+			$receipt['rejected'] = $rejected;
+		}
+		return $warnings;
+	}
+
 	/** Decode a normalisation-safe key for display only, never for a filesystem lookup. */
 	private function missing_filename($key)
 	{
@@ -430,7 +653,6 @@ class main_module
 			return null;
 		}
 		$prepared = $originals = array();
-		$next = '';
 		$saved = false;
 		try
 		{
@@ -461,15 +683,16 @@ class main_module
 				}
 
 				$file = $files[$key];
-				$digest = @hash_file('sha256', $file['path']);
-				$data = $digest === false ? $user->lang('IMPORT_FILE_FAILED', $file['name']) : $this->prepare_image($file, $batch, $author, $this->attempt_name($attempt, $slot));
+				$original = $this->fingerprint($file['path']);
+				$data = !$original ? $user->lang('IMPORT_FILE_FAILED', $file['name']) : $this->prepare_image($file, $batch, $author, $this->attempt_name($attempt, $slot));
 				if (!is_array($data))
 				{
 					$batch['errors'][] = $data;
 					continue;
 				}
 				$prepared[$key] = $data;
-				$originals[$key] = array('stored' => $data['image_filename'], 'digest' => $digest);
+				$originals[$key] = $original + array('stored' => $data['image_filename'], 'stored_digest' => $data['stored_digest']);
+				unset($prepared[$key]['stored_digest']);
 				$batch['done_images']++;
 			}
 
@@ -478,6 +701,7 @@ class main_module
 			// until the final group, when they belong in the receipt instead.
 			$next = $batch['images'] ? $this->create_import_schema($batch, $this->attempt_name($attempt, 'next')) : '';
 			$receipt = array(
+				'rejected'		=> $this->rejected_copies,
 				'next'			=> $next,
 				'originals'		=> $originals,
 				'done_images'	=> $batch['done_images'],
@@ -697,7 +921,7 @@ class main_module
 		try
 		{
 			$size = @filesize($source);
-			if (!$size || !@copy($source, $file_link) || $size !== @filesize($file_link))
+			if ($size === false || $size === 0 || !@copy($source, $file_link) || $size !== @filesize($file_link))
 			{
 				return $error;
 			}
@@ -766,14 +990,23 @@ class main_module
 				'filesize_upload'		=> filesize($file_link),
 			);
 			$row = array_merge($row, $additional_sql_data);
+			// A resized photo has a different digest from its original.
+			$row['stored_digest'] = @hash_file('sha256', $file_link);
+			if ($row['stored_digest'] === false)
+			{
+				return $error;
+			}
 			$keep = true;
 			return $row;
 		}
 		finally
 		{
-			if (!$keep)
+			if (!$keep && is_file($file_link) && !@unlink($file_link))
 			{
-				@unlink($file_link);
+				$this->rejected_copies[$image_filename] = array(
+					'name'		=> $file['name'],
+					'identity'	=> $this->fingerprint($file_link),
+				);
 			}
 		}
 	}

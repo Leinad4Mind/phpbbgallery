@@ -23,7 +23,7 @@ def redirect(doc):
         return "adm/index.php?" + loc.query
 
 
-class ImportTest(unittest.TestCase):
+class ImportBoard(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory()
@@ -54,6 +54,8 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(f.value('SELECT user_images FROM g_gallery_users WHERE user_id=2'), expected)
         self.assertEqual(int(f.value("SELECT config_value FROM g_config WHERE config_name='phpbb_gallery_num_images'")), expected)
 
+
+class ImportTest(ImportBoard):
     def test_select_independent_files_and_default_author(self):
         f = self.f
         names = ['foo.jpg', 'Foo.jpg', 'férias.jpg', 'Tom & "Jerry".jpg']

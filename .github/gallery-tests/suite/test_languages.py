@@ -53,13 +53,20 @@ class LanguageTests(unittest.TestCase):
         return catalogues
 
     def test_cleanup_catalogues_and_changed_author(self):
-        catalogues = self.render('acpcleanup', 'info_acp_gallery_cleanup', {'CLEAN_CHANGED': ['Éditor_713']})
+        catalogues = self.render('acpcleanup', 'info_acp_gallery_cleanup', {
+            'CLEAN_CHANGED': ['Éditor_713'], 'CLEAN_RECOVERY_IMPORT': ['image.jpg', 'recovered-713.jpg'],
+            'CLEAN_RECOVERY_SOURCE': ['image.jpg', 'recovered-713.jpg'],
+        })
         for iso, catalogue in catalogues.items():
             with self.subTest(language=iso):
                 self.assertCountEqual(catalogue['keys'], catalogues['en']['keys'])
 
     def test_import_setup_failure_does_not_claim_results_exist(self):
-        catalogues = self.render('acpimport', 'info_acp_gallery_import', {'IMPORT_SCHEMA_FAILED': []})
+        catalogues = self.render('acpimport', 'info_acp_gallery_import', {
+            'IMPORT_SCHEMA_FAILED': [], 'IMPORT_CLEANUP_PENDING': [],
+            'IMPORT_CHECKPOINT_REMAINS': ['a12.json'], 'IMPORT_RETRY_CLEANUP': ['a12bc345'],
+            'IMPORT_ORIGINAL_REMAINS': ['original.jpg'], 'IMPORT_REJECTED_REMAINS': ['source.jpg', 'copy123.jpg'],
+        })
         message = catalogues['ru']['messages']['IMPORT_SCHEMA_FAILED'].lower()
         self.assertIn('импорт', message)
         self.assertNotIn('результат', message)

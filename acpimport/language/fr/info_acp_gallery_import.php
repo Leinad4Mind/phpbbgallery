@@ -46,6 +46,11 @@ $lang = array_merge($lang, [
 	'IMPORT_AMBIGUOUS_FILENAME'		=> 'Plusieurs fichiers du dossier d’importation portent le nom « %s ». Déplacez les autres fichiers portant ce nom dans un autre dossier en ne gardant que celui à importer, puis rechargez cette page.',
 	'IMPORT_RESUMED_COUNT'			=> 'L’ancien journal ne permet pas de déterminer le total précédent. Seules les images importées depuis la reprise de ce lot sont comptées.',
 	'IMPORT_CHECK_STATUS'			=> 'La base de données n’a pas confirmé l’importation. Rechargez cette page pour vérifier le lot et reprendre l’importation en toute sécurité.',
+	'IMPORT_CHECKPOINT_REMAINS'		=> 'Impossible de supprimer « %s » du dossier d’importation. Vérifiez ce fichier avant de réessayer.',
+	'IMPORT_CLEANUP_PENDING'		=> 'Certaines images sélectionnées ont déjà été importées. Terminez d’abord le nettoyage du lot précédent.',
+	'IMPORT_ORIGINAL_REMAINS'		=> '« %s » a déjà été importée. Vérifiez l’original et la photo enregistrée, puis rechargez cette page pour relancer le nettoyage.',
+	'IMPORT_REJECTED_REMAINS'		=> 'Impossible de supprimer la copie rejetée « %2$s » de « %1$s » du dossier de téléversement. Vérifiez le fichier et les permissions, puis rechargez cette page.',
+	'IMPORT_RETRY_CLEANUP'			=> 'Relancer le nettoyage du lot %s',
 	'IMPORT_IN_PROGRESS'			=> 'Ce lot d’importation est déjà en cours de traitement.',
 	'MISSING_IMPORT_SCHEMA'			=> 'Le schéma d’importation spécifié (%s) n’a pas pu être trouvé.',
 

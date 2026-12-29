@@ -46,6 +46,11 @@ $lang = array_merge($lang, [
 	'IMPORT_AMBIGUOUS_FILENAME'		=> 'Mehrere Dateien im Importverzeichnis haben den Namen „%s“. Lasse nur die gewünschte Datei dort, verschiebe die anderen in ein anderes Verzeichnis und lade diese Seite erneut.',
 	'IMPORT_RESUMED_COUNT'			=> 'Die bisherige Anzahl lässt sich aus dem alten Protokoll nicht ermitteln. Gezählt werden nur Bilder, die seit der Wiederaufnahme dieses Imports hinzugefügt wurden.',
 	'IMPORT_CHECK_STATUS'			=> 'Die Datenbank hat den Import nicht bestätigt. Lade diese Seite erneut, um den Stapel zu prüfen und den Import sicher fortzusetzen.',
+	'IMPORT_CHECKPOINT_REMAINS'		=> '„%s“ konnte nicht aus dem Importordner entfernt werden. Prüfe diese Datei vor einem erneuten Versuch.',
+	'IMPORT_CLEANUP_PENDING'		=> 'Einige ausgewählte Bilder wurden bereits importiert. Schließe zuerst die Bereinigung des vorherigen Imports ab.',
+	'IMPORT_ORIGINAL_REMAINS'		=> '„%s“ wurde bereits importiert. Prüfe das Original und das gespeicherte Foto und lade die Seite erneut, um die Bereinigung zu wiederholen.',
+	'IMPORT_REJECTED_REMAINS'		=> 'Die abgelehnte Kopie „%2$s“ von „%1$s“ konnte nicht aus dem Uploadordner entfernt werden. Prüfe die Datei und die Berechtigungen und lade die Seite erneut.',
+	'IMPORT_RETRY_CLEANUP'			=> 'Bereinigung für Import %s wiederholen',
 	'IMPORT_IN_PROGRESS'			=> 'Dieser Importstapel wird bereits verarbeitet.',
 	'MISSING_IMPORT_SCHEMA'			=> 'Das Import-Schema (%s) konnte nicht gefunden werden.',
 

@@ -46,6 +46,11 @@ $lang = array_merge($lang, [
 	'IMPORT_AMBIGUOUS_FILENAME'		=> 'Più file nella cartella di importazione hanno il nome «%s». Lascia nella cartella solo il file che vuoi importare, sposta gli altri in un’altra cartella e ricarica questa pagina.',
 	'IMPORT_RESUMED_COUNT'			=> 'Il vecchio registro non permette di determinare il totale precedente. Il conteggio include solo le immagini importate dalla ripresa di questo lotto.',
 	'IMPORT_CHECK_STATUS'			=> 'Il database non ha confermato l’importazione. Ricarica questa pagina per verificare il lotto e riprendere in sicurezza.',
+	'IMPORT_CHECKPOINT_REMAINS'		=> 'Impossibile rimuovere “%s” dalla cartella di importazione. Verifica il file prima di riprovare.',
+	'IMPORT_CLEANUP_PENDING'		=> 'Alcune immagini selezionate sono già state importate. Completa prima la pulizia del lotto precedente.',
+	'IMPORT_ORIGINAL_REMAINS'		=> '“%s” è già stata importata. Verifica l’originale e la foto salvata, poi ricarica questa pagina per ripetere la pulizia.',
+	'IMPORT_REJECTED_REMAINS'		=> 'Impossibile rimuovere la copia rifiutata “%2$s” di “%1$s” dalla cartella di caricamento. Verifica il file e i permessi, poi ricarica questa pagina.',
+	'IMPORT_RETRY_CLEANUP'			=> 'Riprova la pulizia del lotto %s',
 	'IMPORT_IN_PROGRESS'			=> 'Questo lotto di immagini è già in fase di importazione.',
 	'MISSING_IMPORT_SCHEMA'			=> 'Lo schema di importazione specificato (%s) non e\' stato trovato.',
 
