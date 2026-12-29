@@ -34,3 +34,4 @@ gallery-core.json		export-ignore
 gallery-exif.json		export-ignore
 gallery-import.json		export-ignore
 phpunit.xml.dist		export-ignore
+*.[bB][kK][pP]			export-ignore
