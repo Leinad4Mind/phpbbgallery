@@ -286,7 +286,7 @@ class main_module
 			}
 			// A read-only directory can still contain a writable file.
 			$fp = @fopen($path, 'r+b');
-			if ($fp)
+			if ($fp !== false)
 			{
 				if (@flock($fp, LOCK_EX | LOCK_NB, $busy) && $this->same_file($created, fstat($fp)))
 				{
@@ -381,6 +381,20 @@ class main_module
 		}
 	}
 
+	/** @return resource|null|false Open checkpoint, absent file or invalid/unreadable path. */
+	private function open_checkpoint($path)
+	{
+		if (is_link($path))
+		{
+			return false;
+		}
+		if (!file_exists($path))
+		{
+			return null;
+		}
+		return is_file($path) ? @fopen($path, 'r+b') : false;
+	}
+
 	private function process_import($token)
 	{
 		global $db, $gallery_url, $user, $phpEx;
@@ -397,12 +411,12 @@ class main_module
 		}
 		// A valid token with no file may still have a receipt if the previous
 		// request stopped between removing the checkpoint and deleting its receipt.
-		$fp = null;
-		if (!$valid || is_link($path) || (file_exists($path) && (!is_file($path) || !($fp = @fopen($path, 'r+b')))))
+		$fp = $valid ? $this->open_checkpoint($path) : false;
+		if ($fp === false)
 		{
 			trigger_error($user->lang('MISSING_IMPORT_SCHEMA', $token . '.json') . adm_back_link($this->u_action), E_USER_WARNING);
 		}
-		if ($fp && !flock($fp, LOCK_EX | LOCK_NB, $busy))
+		if (is_resource($fp) && !flock($fp, LOCK_EX | LOCK_NB, $busy))
 		{
 			fclose($fp);
 			trigger_error($user->lang($busy ? 'IMPORT_IN_PROGRESS' : 'IMPORT_SCHEMA_FAILED') . adm_back_link($this->u_action), E_USER_WARNING);
@@ -413,7 +427,7 @@ class main_module
 		$receipt_key = 'phpbbgallery_import_' . $token;
 		try
 		{
-			$contents = $fp ? stream_get_contents($fp) : '';
+			$contents = is_resource($fp) ? stream_get_contents($fp) : '';
 			$sql = 'SELECT config_value FROM ' . CONFIG_TEXT_TABLE . "
 				WHERE config_name = '$receipt_key'";
 			$result = $db->sql_query($sql);
@@ -424,7 +438,7 @@ class main_module
 			$receipt = $row && !$pending ? json_decode($row['config_value'], true) : null;
 			if (isset($receipt['cancelled']))
 			{
-				if ($fp)
+				if (is_resource($fp))
 				{
 					fclose($fp);
 					$fp = null;
@@ -516,7 +530,7 @@ class main_module
 		}
 		finally
 		{
-			if ($fp)
+			if (is_resource($fp))
 			{
 				fclose($fp);
 			}

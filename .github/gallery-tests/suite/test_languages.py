@@ -56,6 +56,7 @@ class LanguageTests(unittest.TestCase):
         catalogues = self.render('acpcleanup', 'info_acp_gallery_cleanup', {
             'CLEAN_CHANGED': ['Éditor_713'], 'CLEAN_RECOVERY_IMPORT': ['image.jpg', 'recovered-713.jpg'],
             'CLEAN_RECOVERY_SOURCE': ['image.jpg', 'recovered-713.jpg'],
+            'CLEAN_COPY_REMAINS': ['partial-713.jpg'],
         })
         for iso, catalogue in catalogues.items():
             with self.subTest(language=iso):

@@ -32,6 +32,7 @@ $lang = array_merge($lang, [
 	'CLEAN_AUTHORS_DONE'			=> 'Immagini senza un autore valido cancellate.',
 	'CLEAN_CHANGED'					=> 'Autore modificato in «%s».',
 	'CLEAN_COMMENTS_DONE'			=> 'Commenti senza un autore valido cancellati.',
+	'CLEAN_COPY_REMAINS'			=> 'Non è stato possibile rimuovere la copia “%s” nella cartella di importazione. Potrebbe essere incompleta. Controllala prima di importare o riprovare lo spostamento.',
 	'CLEAN_ENTRIES_DONE'			=> 'File privi di voce in database cancellati.',
 	'CLEAN_ENTRIES_MOVED'			=> 'File spostati nella cartella di importazione.',
 	'CLEAN_ENTRIES_FAILED'			=> 'Non è stato possibile elaborare alcuni file. I relativi originali sono stati conservati. Controlla le cartelle di origine e di importazione prima di riprovare.',

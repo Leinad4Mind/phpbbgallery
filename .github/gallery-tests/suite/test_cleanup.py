@@ -133,6 +133,44 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(source.read_bytes(), data)
         self.assertEqual(destination.read_bytes(), data)
 
+    def test_failed_move_identifies_incomplete_copy_in_import_directory(self):
+        f = self.f
+        source = f.source / 'partial & <photo>.jpg'
+        destination = f.inbox / source.name
+        image(source)
+        original = source.read_bytes()
+        fields = {'entry[]': [source.name], 'move_to_import': 1}
+        doc = self.request_delete(self.form('entry'), **fields)
+        # A short copy followed by loss of write permission prevents rollback.
+        helper = f.board.parent / 'race.php'
+        mode = f.inbox.stat().st_mode
+        helper.write_text(r"""<?php namespace phpbbgallery\acpcleanup;
+            function stream_copy_to_stream($input, $output) {
+                $bytes = \stream_copy_to_stream($input, $output, 1);
+                chmod(dirname(stream_get_meta_data($output)['uri']), 0555);
+                return $bytes;
+            }
+        """)
+        try:
+            result = confirm(f, doc)
+        finally:
+            f.inbox.chmod(mode)
+            helper.unlink()
+        self.assertEqual(f.status, 200)
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(destination.read_bytes(), original[:1])
+        warning = result.xpath('//*[contains(@class,"errorbox")]')[0].text_content()
+        self.assertIn('import directory', warning)
+        self.assertIn(source.name, warning)
+        self.assertIn('may be incomplete', warning)
+        self.assertFalse(result.xpath('//photo'))
+        # Retrying must not overwrite the remaining file, even with access restored.
+        retry = confirm(f, self.request_delete(self.form('entry'), **fields))
+        self.assertTrue(retry.xpath('//*[contains(@class,"errorbox")]'))
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(destination.read_bytes(), original[:1])
+        self.assertEqual(self.admin_logs('clean_deletefiles'), [])
+
     def test_orphan_selection_preserves_exact_filename_bytes(self):
         f = self.f
         legacy = 'água.jpg'.encode('cp1252').decode('utf-8', 'surrogateescape')

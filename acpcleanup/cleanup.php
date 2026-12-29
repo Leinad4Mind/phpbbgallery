@@ -180,7 +180,7 @@ class cleanup
 			{
 				if (!@unlink($destination))
 				{
-					$aliases['CLEAN_RECOVERY_IMPORT'] = basename($recovery);
+					$aliases['CLEAN_RECOVERY_IMPORT'] = array(basename($recovery));
 				}
 			}
 		}
@@ -248,7 +248,7 @@ class cleanup
 						{
 							if (!@unlink($claimed))
 							{
-								$aliases['CLEAN_RECOVERY_SOURCE'] = basename($claimed);
+								$aliases['CLEAN_RECOVERY_SOURCE'] = array(basename($claimed));
 							}
 						}
 					}
@@ -271,7 +271,10 @@ class cleanup
 		else
 		{
 			// Undo only our exclusive copy so the same move can be retried.
-			@unlink($destination);
+			if (!@unlink($destination))
+			{
+				$aliases['CLEAN_COPY_REMAINS'] = array();
+			}
 		}
 		return false;
 	}
@@ -291,10 +294,10 @@ class cleanup
 			$source = $this->url->path('upload') . $file;
 			$aliases = array();
 			$removed = $move_to_import ? $this->move_to_import($source, $this->url->path('import') . $file, $source_changed, $aliases) : @unlink($source);
-			// A later retry could remove a replacement. Report the two names for inspection.
-			foreach ($aliases as $key => $alias)
+			// A later retry could remove a replacement. Report the names for inspection.
+			foreach ($aliases as $key => $extra_names)
 			{
-				$recovery_warnings[] = $this->language->lang($key, $files[$name]['label'], $alias);
+				$recovery_warnings[] = $this->language->lang($key, $files[$name]['label'], ...$extra_names);
 			}
 			if ($removed)
 			{
