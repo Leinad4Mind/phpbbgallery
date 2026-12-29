@@ -319,6 +319,13 @@ class display
 		return $album_moderators;
 	}
 
+	/** Use the same filter for the directory query and its pagination links. */
+	public function get_personal_initial()
+	{
+		$first_char = strtolower($this->request->variable('first_char', ''));
+		return preg_match('/^(?:[a-z]|other)$/D', $first_char) ? $first_char : '';
+	}
+
 	/**
 	 * Display albums
 	 *
@@ -361,61 +368,25 @@ class display
 			}
 			$root_data = array('album_id' => 0);
 			$sql_where = 'a.album_user_id > ' . (int) \phpbbgallery\core\block::PUBLIC_ALBUM;
-			$num_pegas = $this->config['phpbb_gallery_num_pegas'];
-			$first_char = strtolower($this->request->variable('first_char', ''));
+			$first_char = $this->get_personal_initial();
 
 			if ($first_char == 'other')
 			{
 				// Loop the ASCII: a-z
 				for ($i = 97; $i < 123; $i++)
 				{
-					$sql_where .= ' AND u.username_clean NOT ' . $this->db->sql_like_expression(chr($i) . $this->db->any_char);
+					$sql_where .= ' AND u.username_clean NOT ' . $this->db->sql_like_expression(chr($i) . $this->db->get_any_char());
 				}
 			}
 			else if ($first_char)
 			{
-				$sql_where .= ' AND u.username_clean ' . $this->db->sql_like_expression(substr($first_char, 0, 1) . $this->db->any_char);
+				$sql_where .= ' AND u.username_clean ' . $this->db->sql_like_expression($first_char . $this->db->get_any_char());
 			}
 
-			if ($first_char)
-			{
-				// We do not view all personal albums, so we need to recount, for the pagination.
-				$sql_array = array(
-					'SELECT'		=> 'count(a.album_id) as pgalleries',
-					'FROM'			=> array($this->table_albums => 'a'),
-
-					'LEFT_JOIN'		=> array(
-						array(
-							'FROM'		=> array(USERS_TABLE => 'u'),
-							'ON'		=> 'u.user_id = a.album_user_id',
-						),
-					),
-
-					'WHERE'			=> implode(' AND ', array('a.parent_id = 0', $sql_where)),
-				);
-				$sql = $this->db->sql_build_query('SELECT', $sql_array);
-				$result = $this->db->sql_query($sql);
-				$num_pegas = $this->db->sql_fetchfield('pgalleries');
-				$this->db->sql_freeresult($result);
-			}
-
+			// Pagination uses the total of visible albums after permission checks.
 			$mode_personal = true;
 			$start = $this->album_start;
-			//$limit = $this->config['phpbb_gallery_pegas_per_page'];
 			$limit = $this->album_limit;
-			/*$this->template->assign_vars(array(
-				'PAGINATION'				=> $this->pagination->generate_template_pagination(array(
-						//todo 'mode=' . $mode . (($first_char) ? '&amp;first_char=' . $first_char : '')
-					), 'pagination', 'page', $num_pegas, $limit, $start),
-				'TOTAL_PGALLERIES_SHORT'	=> $this->user->lang('TOTAL_PEGAS_SHORT_SPRINTF', $num_pegas),
-				'PAGE_NUMBER'				=> $this->pagination->on_page($num_pegas, $limit, $start),
-			));
-			$this->pagination->generate_template_pagination(array(
-				'routes' => array(
-					'phpbbgallery_core_search_recent',
-					'phpbbgallery_core_search_recent_page',),
-					'params' => array()), 'pagination', 'page', $num_pegas, $limit, $start
-			);*/
 		}
 		else
 		{

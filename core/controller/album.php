@@ -159,7 +159,7 @@ class album
 				$contest_end_time = $album_data['contest_start'] + $album_data['contest_end'];
 				$this->contest->end($album_id, $album_data['contest_id'], $contest_end_time);
 
-				$album_contest_data['contest_marked'] = (int) \phpbbgallery\core\block::NO_CONTEST;
+				$album_data['contest_marked'] = (int) \phpbbgallery\core\block::NO_CONTEST;
 			}
 		}
 		$this->check_permissions($album_id, $album_data['album_user_id'], $album_data['album_auth_access']);
@@ -199,22 +199,12 @@ class album
 		if ((!$album_data['album_user_id'] || $album_data['album_user_id'] == $this->user->data['user_id'])
 			&& ($this->user->data['user_id'] == ANONYMOUS || $this->auth->acl_check('i_upload', $album_id, $album_data['album_user_id'])))
 		{
-			if (!array_key_exists('contest_start', $album_data))
+			if ($album_data['album_type'] != (int) \phpbbgallery\core\block::TYPE_CONTEST || $this->contest->is_step('upload', $album_data))
 			{
 				$this->template->assign_var('U_UPLOAD_IMAGE', $this->helper->route(
 					'phpbbgallery_core_album_upload',
 					array('album_id' => (int) $album_id)
 				));
-			}
-			else
-			{
-				if ($album_data['contest_start'] + $album_data['contest_rating'] > time())
-				{
-					$this->template->assign_var('U_UPLOAD_IMAGE', $this->helper->route(
-						'phpbbgallery_core_album_upload',
-						array('album_id' => (int) $album_id)
-					));
-				}
 			}
 		}
 

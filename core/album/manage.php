@@ -187,6 +187,29 @@ class manage
 	}
 
 	/**
+	 * Parse a local contest date in the administrator's time zone. Reject dates
+	 * that PHP would silently normalise, including a skipped hour at DST start.
+	 *
+	 * @return int|false
+	 */
+	private function contest_timestamp($value)
+	{
+		if (!preg_match('#^(\d{4})-(\d{1,2})-(\d{1,2}) (\d{1,2}):(\d{2})$#D', $value, $parts))
+		{
+			return false;
+		}
+
+		$value = sprintf('%04d-%02d-%02d %02d:%02d', $parts[1], $parts[2], $parts[3], $parts[4], $parts[5]);
+		$date = \DateTimeImmutable::createFromFormat('!Y-m-d H:i', $value, $this->user->create_timezone());
+		if ($date === false || $date->format('Y-m-d H:i') !== $value || $date->getTimestamp() < 0)
+		{
+			return false;
+		}
+
+		return $date->getTimestamp();
+	}
+
+	/**
 	 * Update album data
 	 *
 	 * borrowed from phpBB3
@@ -221,47 +244,26 @@ class manage
 		// Validate the contest timestamps:
 		if ($album_data['album_type'] == (int) \phpbbgallery\core\block::TYPE_CONTEST)
 		{
-			if ($this->user->data['user_timezone'] == '')
+			$dates = array();
+			foreach (array('contest_start', 'contest_rating', 'contest_end') as $field)
 			{
-				$timezone = 'UTC';
+				$timestamp = $this->contest_timestamp($contest_data[$field]);
+				if ($timestamp === false)
+				{
+					$errors[] = $this->language->lang(strtoupper($field) . '_INVALID', $contest_data[$field]);
+				}
+				else
+				{
+					$dates[$field] = $timestamp;
+				}
 			}
-			else
-			{
-				$timezone = $this->user->data['user_timezone'];
-			}
-			//$timezone = ($this->user->data['user_timezone'] == '' ? $this->user->data['user_timezone'] : 'UTC');
-			$time = $this->user->create_datetime();
 
-			$start_date_error = $date_error = false;
-			if (!preg_match('#(\\d{4})-(\\d{1,2})-(\\d{1,2}) (\\d{1,2}):(\\d{2})#', $contest_data['contest_start'], $m))
+			if (count($dates) === 3)
 			{
-				$errors[] = sprintf($this->language->lang('CONTEST_START_INVALID'), $contest_data['contest_start']);
-				$start_date_error = true;
-			}
-			else
-			{
-				$contest_data['contest_start'] = gmmktime((int) $m[4], (int) $m[5], 0, (int) $m[2], (int) $m[3], (int) $m[1]) - $time->getOffset();// - $offset;
-			}
-			if (!preg_match('#(\\d{4})-(\\d{1,2})-(\\d{1,2}) (\\d{1,2}):(\\d{2})#', $contest_data['contest_rating'], $m))
-			{
-				$errors[] = sprintf($this->language->lang('CONTEST_RATING_INVALID'), $contest_data['contest_rating']);
-				$date_error = true;
-			}
-			else if (!$start_date_error)
-			{
-				$contest_data['contest_rating'] = gmmktime($m[4], $m[5], 0, $m[2], $m[3], $m[1]) - $contest_data['contest_start'] - $time->getOffset();//- $offset;
-			}
-			if (!preg_match('#(\\d{4})-(\\d{1,2})-(\\d{1,2}) (\\d{1,2}):(\\d{2})#', $contest_data['contest_end'], $m))
-			{
-				$errors[] = sprintf($this->language->lang('CONTEST_END_INVALID'), $contest_data['contest_end']);
-				$date_error = true;
-			}
-			else if (!$start_date_error)
-			{
-				$contest_data['contest_end'] = gmmktime($m[4], $m[5], 0, $m[2], $m[3], $m[1]) - $contest_data['contest_start'] - $time->getOffset();//- $offset;
-			}
-			if (!$start_date_error && !$date_error)
-			{
+				$contest_data['contest_start'] = $dates['contest_start'];
+				$contest_data['contest_rating'] = $dates['contest_rating'] - $dates['contest_start'];
+				$contest_data['contest_end'] = $dates['contest_end'] - $dates['contest_start'];
+
 				if ($contest_data['contest_end'] < $contest_data['contest_rating'])
 				{
 					$errors[] = $this->language->lang('CONTEST_END_BEFORE_RATING');
@@ -416,6 +418,13 @@ class manage
 			$row = $this->gallery_album->get_info($album_data_sql['album_id']);
 			$reset_marked_images = false;
 
+			// A conversion to a category can remove files. Check the new parent first.
+			if ($row['parent_id'] != $album_data_sql['parent_id'] && $album_data_sql['parent_id']
+				&& !$this->get_destination($row, $album_data_sql['parent_id']))
+			{
+				return array($this->language->lang('ALBUM_PARENT_INVALID'));
+			}
+
 			if ($row['album_type'] == (int) \phpbbgallery\core\block::TYPE_CONTEST && $album_data_sql['album_type'] != (int) \phpbbgallery\core\block::TYPE_CONTEST)
 			{
 				// Changing a contest to album? No!
@@ -445,7 +454,7 @@ class manage
 				{
 					$to_album_id = $this->request->variable('to_album_id', 0);
 
-					if ($to_album_id)
+					if ($this->get_destination($row, $to_album_id, true))
 					{
 						$errors = $this->move_album_content($album_data_sql['album_id'], $to_album_id);
 					}
@@ -471,9 +480,10 @@ class manage
 				$contest_data['contest_id'] = $row_contest['contest_id'];
 				if ($row_contest['contest_marked'] == (int) \phpbbgallery\core\block::NO_CONTEST)
 				{
-					// If the old contest is finished, but the new one isn't, we need to remark the images!
-					// If we change it the other way round, the album.php will do the end on the first visit!
-					if (($row_contest['contest_start'] + $row_contest['contest_end']) > time())
+					// The podium stores the absolute closing time even if both dates are in the past.
+					$end = $contest_data['contest_start'] + $contest_data['contest_end'];
+					$reset_marked_images = $end != ($row_contest['contest_start'] + $row_contest['contest_end']);
+					if ($end > time())
 					{
 						$contest_data['contest_marked'] = (int) \phpbbgallery\core\block::IN_CONTEST;
 						$reset_marked_images = true;
@@ -488,14 +498,7 @@ class manage
 
 			if ($row['parent_id'] != $album_data_sql['parent_id'])
 			{
-				if ($row['album_id'] != $album_data_sql['parent_id'])
-				{
-					$errors = $this->move_album($album_data_sql['album_id'], $album_data_sql['parent_id']);
-				}
-				else
-				{
-					$album_data_sql['parent_id'] = $row['parent_id'];
-				}
+				$errors = $this->move_album($album_data_sql['album_id'], $album_data_sql['parent_id']);
 			}
 
 			if (sizeof($errors))
@@ -534,13 +537,8 @@ class manage
 				$this->db->sql_query($sql);
 				if ($reset_marked_images)
 				{
-					// If the old contest is finished, but the new one isn't, we need to remark the images!
-					$sql = 'UPDATE ' . $this->images_table . '
-						SET image_contest_rank = 0,
-							image_contest_end = 0,
-							image_contest = ' . (int) \phpbbgallery\core\block::IN_CONTEST . '
-						WHERE image_album_id = ' . (int) $album_id;
-					$this->db->sql_query($sql);
+					$this->gallery_contest->resync($album_id);
+					$this->gallery_contest->resync_ended_count();
 				}
 
 				// Add it back
@@ -663,6 +661,35 @@ class manage
 	}
 
 	/**
+	 * Match the ACP selectors. Targets must belong to the same album tree and
+	 * lie outside the source branch. Images can only move to an upload album.
+	 *
+	 * @return array|false
+	 */
+	private function get_destination($source, $to_id, $images = false)
+	{
+		if (!$to_id)
+		{
+			return false;
+		}
+
+		$sql = 'SELECT album_name
+			FROM ' . $this->albums_table . '
+			WHERE album_id = ' . (int) $to_id . '
+				AND album_user_id = ' . (int) $source['album_user_id'] . '
+				AND left_id NOT BETWEEN ' . (int) $source['left_id'] . ' AND ' . (int) $source['right_id'];
+		if ($images)
+		{
+			$sql .= ' AND album_type = ' . (int) \phpbbgallery\core\block::TYPE_UPLOAD;
+		}
+		$result = $this->db->sql_query($sql);
+		$row = $this->db->sql_fetchrow($result);
+		$this->db->sql_freeresult($result);
+
+		return $row;
+	}
+
+	/**
 	 * Remove complete album
 	 *
 	 * borrowed from phpBB3
@@ -673,49 +700,142 @@ class manage
 	 * @param string $action_subalbums
 	 * @param int $images_to_id
 	 * @param int $subalbums_to_id
+	 * @param callable|null $update_profile UCP profile changes to include in the transaction instead of logging an ACP action
 	 * @return array
 	 */
-	public function delete_album($album_id, $action_images = 'delete', $action_subalbums = 'delete', $images_to_id = 0, $subalbums_to_id = 0)
+	public function delete_album($album_id, $action_images = 'delete', $action_subalbums = 'delete', $images_to_id = 0, $subalbums_to_id = 0, ?callable $update_profile = null)
+	{
+		// Defer irreversible file removal until the entire branch has committed.
+		$pending_files = array();
+		if ($this->db->get_transaction() || !$this->db->sql_transaction('begin'))
+		{
+			return array($this->language->lang('FORM_INVALID'));
+		}
+		try
+		{
+			$errors = $this->delete_album_tree($album_id, $action_images, $action_subalbums, $images_to_id, $subalbums_to_id, $pending_files, $update_profile);
+			if (!$errors && !$this->db->sql_transaction('commit'))
+			{
+				$errors = array($this->language->lang('FORM_INVALID'));
+			}
+		}
+		catch (\Throwable $e)
+		{
+			// Defer propagation until we know whether the ACP/UCP must stop
+			// the request with an unconfirmed transaction.
+			$failure = $e;
+		}
+		finally
+		{
+			// A thrown exception may leave the transaction open. Keep the original
+			// error if a second attempt confirms the rollback.
+			$unconfirmed = $this->db->get_transaction();
+			for ($attempt = 0; $attempt < 2 && $this->db->get_transaction(); $attempt++)
+			{
+				try
+				{
+					if ($this->db->sql_transaction('rollback'))
+					{
+						$unconfirmed = false;
+						break;
+					}
+				}
+				catch (\Throwable $e)
+				{
+					// Handle both a missing reply and an explicit refusal below.
+				}
+			}
+			if ($unconfirmed)
+			{
+				// The SQL connection itself may be unusable. Log independently of it.
+				error_log('Gallery rollback unconfirmed for album ' . (int) $album_id .
+					(isset($failure) ? ' after ' . get_class($failure) : ''));
+				$errors = array('rollback' => $this->language->lang('ALBUM_ROLLBACK_UNCONFIRMED', (int) $album_id));
+			}
+		}
+		if (isset($failure) && !$unconfirmed)
+		{
+			throw $failure;
+		}
+		if ($errors)
+		{
+			return $errors;
+		}
+		// Invalidate both caches after the new tree is visible to concurrent readers.
+		$this->gallery_cache->destroy_albums();
+		$this->gallery_cache->destroy('sql', $this->albums_table);
+		if ($pending_files)
+		{
+			$failed = $this->gallery_image->delete_files($pending_files);
+			if ($failed)
+			{
+				// Permissions and locks can change between the preflight and unlink.
+				foreach ($failed as $path)
+				{
+					$this->gallery_log->add_log('admin', 'file_delete_failed', 0, 0,
+						array('LOG_ALBUM_FILE_DELETE_FAILED', utf8_htmlspecialchars($path)));
+				}
+				return array('cleanup' => $this->language->lang('ALBUM_DELETE_FILES_REMAIN'));
+			}
+		}
+		return array();
+	}
+
+	private function delete_album_tree($album_id, $action_images, $action_subalbums, $images_to_id, $subalbums_to_id, &$pending_files, $update_profile)
 	{
 		$album_data = $this->gallery_album->get_info($album_id);
 		$errors = array();
-		$log_action_images = $log_action_albums = $images_to_name = $subalbums_to_name = '';
+		$log_action_albums = $images_to_name = $subalbums_to_name = '';
 		$album_ids = array($album_id);
 
-		if ($action_images == 'delete')
+		// Categories have no image controls and leaf albums have no child controls.
+		// Any other missing or unknown choice must not remove data.
+		$image_actions = $subalbum_actions = array('delete', 'move');
+		if ($album_data['album_type'] == \phpbbgallery\core\block::TYPE_CAT)
 		{
-			$log_action_images = 'IMAGES';
-			$errors = array_merge($errors, $this->delete_album_content($album_id));
+			$image_actions[] = '';
 		}
-		else if ($action_images == 'move')
+		if ($album_data['right_id'] - $album_data['left_id'] == 1)
 		{
-			if (!$images_to_id)
-			{
-				$errors[] = $this->language->lang('NO_DESTINATION_ALBUM');
-			}
-			else
-			{
-				$log_action_images = 'MOVE_IMAGES';
-
-				$sql = 'SELECT album_name
-					FROM ' . $this->albums_table . '
-					WHERE album_id = ' . (int) $images_to_id;
-				$result = $this->db->sql_query($sql);
-				$row = $this->db->sql_fetchrow($result);
-				$this->db->sql_freeresult($result);
-
-				if (!$row)
-				{
-					$errors[] = $this->language->lang('NO_ALBUM');
-				}
-				else
-				{
-					$images_to_name = $row['album_name'];
-					$errors = array_merge($errors, $this->move_album_content($album_id, $images_to_id));
-				}
-			}
+			$subalbum_actions[] = '';
+		}
+		if ($album_data['album_user_id'] != $this->user_id
+			|| !in_array($action_images, $image_actions, true)
+			|| !in_array($action_subalbums, $subalbum_actions, true))
+		{
+			return array($this->language->lang('FORM_INVALID'));
 		}
 
+		// Check both destinations before changing the tree, moving images or unlinking files.
+		if ($action_images == 'move')
+		{
+			$destination = $this->get_destination($album_data, $images_to_id, true);
+			if (!$destination)
+			{
+				return array($this->language->lang('NO_DESTINATION_ALBUM'));
+			}
+			$images_to_name = $destination['album_name'];
+		}
+		if ($action_subalbums == 'move')
+		{
+			$destination = $this->get_destination($album_data, $subalbums_to_id);
+			if (!$destination)
+			{
+				return array($this->language->lang('NO_DESTINATION_ALBUM'));
+			}
+			$subalbums_to_name = $destination['album_name'];
+		}
+
+		if ($action_images == 'move')
+		{
+			$log_action_images = 'MOVE_IMAGES';
+			$errors = $this->move_album_content($album_id, $images_to_id);
+		}
+		else
+		{
+			$log_action_images = ($action_images == 'delete') ? 'IMAGES' : '';
+			$errors = $this->delete_album_content($album_id, $action_images === 'delete', $pending_files);
+		}
 		if (sizeof($errors))
 		{
 			return $errors;
@@ -729,85 +849,53 @@ class manage
 			foreach ($rows as $row)
 			{
 				$album_ids[] = $row['album_id'];
-				$errors = array_merge($errors, $this->delete_album_content($row['album_id']));
+				$errors = $this->delete_album_content($row['album_id'], true, $pending_files);
+				if ($errors)
+				{
+					return $errors;
+				}
 			}
-
-			if (sizeof($errors))
-			{
-				return $errors;
-			}
-
-			$diff = sizeof($album_ids) * 2;
-
-			$sql = 'DELETE FROM ' . $this->albums_table . ' 
-				WHERE ' . $this->db->sql_in_set('album_id', $album_ids);
-			$this->db->sql_query($sql);
 		}
 		else if ($action_subalbums == 'move')
 		{
-			if (!$subalbums_to_id)
+			$log_action_albums = 'MOVE_ALBUMS';
+			$sql = 'SELECT album_id
+				FROM ' . $this->albums_table . '
+				WHERE parent_id = ' . (int) $album_id . '
+					AND album_user_id = ' . (int) $this->user_id . '
+				ORDER BY left_id';
+			$result = $this->db->sql_query($sql);
+			$children = $this->db->sql_fetchrowset($result);
+			$this->db->sql_freeresult($result);
+
+			foreach ($children as $child)
 			{
-				$errors[] = $this->language->lang('NO_DESTINATION_ALBUM');
-			}
-			else
-			{
-				$log_action_albums = 'MOVE_ALBUMS';
-
-				$sql = 'SELECT album_name
-					FROM ' . $this->albums_table . ' 
-					WHERE album_id = ' . (int) $subalbums_to_id;
-				$result = $this->db->sql_query($sql);
-				$row = $this->db->sql_fetchrow($result);
-				$this->db->sql_freeresult($result);
-
-				if (!$row)
+				$errors = $this->move_album($child['album_id'], $subalbums_to_id);
+				if ($errors)
 				{
-					$errors[] = $this->language->lang('NO_ALBUM');
-				}
-				else
-				{
-					$subalbums_to_name = $row['album_name'];
-
-					$sql = 'SELECT album_id
-						FROM ' . $this->albums_table . ' 
-						WHERE parent_id = ' . (int) $album_id;
-					$result = $this->db->sql_query($sql);
-
-					while ($row = $this->db->sql_fetchrow($result))
-					{
-						$this->move_album($row['album_id'], $subalbums_to_id);
-					}
-					$this->db->sql_freeresult($result);
-
-					// Grab new album data for correct tree updating later
-					$album_data = $this->gallery_album->get_info($album_id);
-
-					$sql = 'UPDATE ' . $this->albums_table . ' 
-						SET parent_id = ' . (int) $subalbums_to_id .'
-						WHERE parent_id = ' . (int) $album_id . '
-							AND album_user_id = ' . (int) $this->user_id;
-					$this->db->sql_query($sql);
-
-					$diff = 2;
-					$sql = 'DELETE FROM ' . $this->albums_table . ' 
-						WHERE album_id = ' . (int) $album_id;
-					$this->db->sql_query($sql);
+					return $errors;
 				}
 			}
 
-			if (sizeof($errors))
-			{
-				return $errors;
-			}
-		}
-		else
-		{
-			$diff = 2;
-			$sql = 'DELETE FROM ' . $this->albums_table . '  
-				WHERE album_id = ' . (int) $album_id;
+			// Moving a branch changes the source album's position.
+			$album_data = $this->gallery_album->get_info($album_id);
+			$sql = 'UPDATE ' . $this->albums_table . '
+				SET parent_id = ' . (int) $subalbums_to_id . '
+				WHERE parent_id = ' . (int) $album_id . '
+					AND album_user_id = ' . (int) $this->user_id;
 			$this->db->sql_query($sql);
 		}
 
+		$sql = 'DELETE FROM ' . $this->albums_table . '
+			WHERE album_user_id = ' . (int) $this->user_id . '
+				AND ' . $this->db->sql_in_set('album_id', $album_ids);
+		if (!$this->db->sql_query($sql) || (int) $this->db->sql_affectedrows() !== count($album_ids))
+		{
+			// A partial removal would leave a broken branch and incorrect positions.
+			return array($this->language->lang('FORM_INVALID'));
+		}
+
+		$diff = count($album_ids) * 2;
 		// Resync tree
 		$sql = 'UPDATE ' . $this->albums_table . '  
 			SET right_id = right_id - ' . (int) $diff . '
@@ -820,6 +908,20 @@ class manage
 			WHERE left_id > ' . (int) $album_data['right_id']. '
 				AND album_user_id = ' . (int) $this->user_id;
 		$this->db->sql_query($sql);
+
+		if ($pending_files && !$this->gallery_image->can_delete_files($pending_files))
+		{
+			return array($this->language->lang('ALBUM_DELETE_FILES_DENIED'));
+		}
+		$this->gallery_auth->set_user_permissions('all', '');
+		if ($update_profile)
+		{
+			if (!$this->db->get_transaction() || $update_profile($album_ids, $album_data['parent_id']) === false)
+			{
+				return array($this->language->lang('SQL_ERROR_OCCURRED', '', ''));
+			}
+			return array();
+		}
 
 		$log_action = implode('_', array($log_action_images, $log_action_albums));
 
@@ -865,7 +967,6 @@ class manage
 			break;
 		}
 
-		$this->gallery_auth->set_user_permissions('all', '');
 		return $errors;
 	}
 
@@ -900,19 +1001,7 @@ class manage
 
 		$this->gallery_report->move_album_content($from_id, $to_id);
 
-		$sql = 'DELETE FROM ' . $this->contests_table . ' 
-			WHERE contest_album_id = ' . (int) $from_id;
-		$this->db->sql_query($sql);
-
-		$sql = 'DELETE FROM ' . $this->permissions_table . ' 
-			WHERE perm_album_id = ' . (int) $from_id;
-		$this->db->sql_query($sql);
-
-		$sql = 'DELETE FROM ' . $this->moderators_table . ' 
-			WHERE album_id = ' . (int) $from_id;
-		$this->db->sql_query($sql);
-
-		$this->gallery_notification->delete_albums($from_id);
+		$this->delete_album_metadata($from_id);
 
 		/**
 		* Event related to moving album content
@@ -926,7 +1015,11 @@ class manage
 		$vars = array('from_id', 'to_id', 'sync');
 		extract($this->dispatcher->trigger_event('phpbbgallery.core.album.manage.move_album_content', compact($vars)));
 
-		$this->gallery_cache->destroy_albums();
+		// During album deletion the caller invalidates the tree after COMMIT.
+		if (!$this->db->get_transaction())
+		{
+			$this->gallery_cache->destroy_albums();
+		}
 
 		if ($sync)
 		{
@@ -939,32 +1032,43 @@ class manage
 	}
 
 	/**
+	 * Clear album-specific data whether its images were moved or deleted.
+	 */
+	private function delete_album_metadata($album_id)
+	{
+		$sql = 'DELETE FROM ' . $this->contests_table . '
+			WHERE contest_album_id = ' . (int) $album_id;
+		$this->db->sql_query($sql);
+		if ($this->db->sql_affectedrows())
+		{
+			$this->gallery_contest->resync_ended_count();
+		}
+
+		$sql = 'DELETE FROM ' . $this->permissions_table . '
+			WHERE perm_album_id = ' . (int) $album_id;
+		$this->db->sql_query($sql);
+
+		$sql = 'DELETE FROM ' . $this->moderators_table . '
+			WHERE album_id = ' . (int) $album_id;
+		$this->db->sql_query($sql);
+
+		$this->gallery_notification->delete_albums($album_id);
+	}
+
+	/**
 	 * Delete album content:
 	 * Deletes all images, comments, rates, image-files, etc.
 	 * @param $album_id
+	 * @param bool $allow_image_deletion Whether the form authorised deleting photos
+	 * @param array|null $pending_files Collect files for removal after the enclosing album transaction
 	 * @return array
 	 */
-	public function delete_album_content($album_id)
+	public function delete_album_content($album_id, $allow_image_deletion = true, &$pending_files = null)
 	{
 		$album_id = (int) $album_id;
 
-		// Before we remove anything we make sure we are able to adjust the image counts later. ;)
-		$sql = 'SELECT image_user_id
-			FROM ' . $this->images_table . ' 
-			WHERE image_album_id = ' . (int) $album_id . '
-				AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED . '
-				AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
-		$result = $this->db->sql_query($sql);
-
-		$image_counts = array();
-		while ($row = $this->db->sql_fetchrow($result))
-		{
-			$image_counts[$row['image_user_id']] = (!empty($image_counts[$row['image_user_id']])) ? $image_counts[$row['image_user_id']] + 1 : 1;
-		}
-		$this->db->sql_freeresult($result);
-
-		$sql = 'SELECT image_id, image_filename, image_album_id
-			FROM ' . $this->images_table . ' 
+		$sql = 'SELECT image_id, image_filename
+			FROM ' . $this->images_table . '
 			WHERE image_album_id = ' . (int) $album_id;
 		$result = $this->db->sql_query($sql);
 
@@ -978,6 +1082,11 @@ class manage
 
 		if (!empty($deleted_images))
 		{
+			if (!$allow_image_deletion)
+			{
+				return array($this->language->lang('FORM_INVALID'));
+			}
+
 			$sql = 'DELETE FROM ' . $this->comments_table . '
 				WHERE ' . $this->db->sql_in_set('comment_image_id', $deleted_images);
 			$this->db->sql_query($sql);
@@ -986,50 +1095,17 @@ class manage
 			$this->db->sql_query($sql);
 			$this->gallery_notification->delete_images($deleted_images);
 			$this->gallery_report->delete_images($deleted_images);
-			$this->gallery_image->delete_images($deleted_images, $filenames);
-		}
-
-		// Lucifer TODO: Log Gallery deletion from log
-		//$sql = 'DELETE FROM ' . LOG_TABLE . "
-		//	WHERE album_id = $album_id
-		//		AND log_type = " . LOG_GALLERY;
-		//$db->sql_query($sql);
-
-		//@todo: merge queries into loop
-		$sql = 'DELETE FROM ' . $this->permissions_table . ' 
-			WHERE perm_album_id = ' . (int) $album_id;
-		$this->db->sql_query($sql);
-		$sql = 'DELETE FROM ' . $this->contests_table . ' 
-			WHERE contest_album_id = ' . (int) $album_id;
-		$this->db->sql_query($sql);
-
-		$sql = 'DELETE FROM ' . $this->moderators_table . ' 
-			WHERE album_id = ' . (int) $album_id;
-		$this->db->sql_query($sql);
-
-		$this->gallery_notification->delete_albums($album_id);
-
-		// Adjust users image counts
-		if (!empty($image_counts))
-		{
-			foreach ($image_counts as $image_user_id => $subtract)
+			if ($this->gallery_image->delete_images($deleted_images, $filenames, true, is_array($pending_files)) === false)
 			{
-				$this->gallery_user->set_user_id($image_user_id);
-				$this->gallery_user->update_images((0 - $subtract));
+				return array($this->language->lang('FORM_INVALID'));
+			}
+			if (is_array($pending_files))
+			{
+				$pending_files += $filenames;
 			}
 		}
 
-		// Make sure the overall image & comment count is correct...
-		$sql = 'SELECT COUNT(image_id) AS num_images, SUM(image_comments) AS num_comments
-			FROM ' . $this->images_table . '  
-			WHERE image_status <> ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED . '
-				AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
-		$result = $this->db->sql_query($sql);
-		$row = $this->db->sql_fetchrow($result);
-		$this->db->sql_freeresult($result);
-
-		$this->gallery_config->set('num_images', $row['num_images']);
-		$this->gallery_config->set('num_comments', (int) $row['num_comments']);
+		$this->delete_album_metadata($album_id);
 
 		/**
 		* Event delete album content
@@ -1041,7 +1117,10 @@ class manage
 		$vars = array('album_id');
 		extract($this->dispatcher->trigger_event('phpbbgallery.core.album.manage.delete_album_content', compact($vars)));
 
-		$this->gallery_cache->destroy_albums();
+		if (!is_array($pending_files))
+		{
+			$this->gallery_cache->destroy_albums();
+		}
 
 		return array();
 	}

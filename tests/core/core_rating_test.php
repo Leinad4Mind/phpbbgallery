@@ -58,6 +58,14 @@ class core_rating_test extends core_base
 			'phpbb_gallery_albums'
 		);
 
+		// Record every formatting argument, including the rating and the vote count.
+		$this->language = $this->getMockBuilder('\phpbb\language\language')
+			->disableOriginalConstructor()
+			->getMock();
+		$this->language->method('lang')->willReturnCallback(function ()
+		{
+			return func_get_args();
+		});
 		$this->gallery_rating = new \phpbbgallery\core\rating(
 			$this->db,
 			$this->template,
@@ -88,7 +96,37 @@ class core_rating_test extends core_base
 	 */
 	public function test_get_image_rating()
 	{
-		//empty for now
+		$this->user->expects($this->once())->method('format_date')->with(1700003600, false, true)->willReturn('end');
+		$this->gallery_rating->loader(1, array('image_contest' => 1), array('contest_start' => 1700000000, 'contest_end' => 3600));
+		$this->assertSame(array('CONTEST_RATING_HIDDEN'), $this->gallery_rating->get_image_rating(false, false));
+		$this->assertSame(array('CONTEST_RESULT_HIDDEN', 'end'), $this->gallery_rating->get_image_rating());
+
+		$this->gallery_rating->loader(1, array('image_contest' => 0, 'image_rate_avg' => 750, 'image_rates' => 2));
+		$this->assertSame(array('RATING_STRINGS', 2, 7.5), $this->gallery_rating->get_image_rating());
+		$this->assertSame(array('RATING_STRINGS_USER', 2, 7.5, 8), $this->gallery_rating->get_image_rating(8));
+	}
+
+	public function test_closing_contest_reveals_result_without_a_personal_vote()
+	{
+		// Derive the standings from votes, not the precomputed totals in the fixture.
+		$this->db->sql_query('UPDATE phpbb_gallery_images SET image_album_id = 5, image_contest = 1, image_status = 1
+			WHERE image_id IN (1, 2)');
+		$this->db->sql_query('UPDATE phpbb_gallery_rates SET rate_point = 1 WHERE rate_image_id = 1');
+		$this->db->sql_query('INSERT INTO phpbb_gallery_rates (rate_image_id, rate_user_id, rate_user_ip, rate_point)
+			VALUES (2, 2, \'localhost\', 1)');
+		$this->db->sql_query('INSERT INTO phpbb_gallery_rates (rate_image_id, rate_user_id, rate_user_ip, rate_point)
+			VALUES (2, 3, \'localhost\', 2)');
+		$this->gallery_rating->recalc_image_rating(array(1, 2));
+		$contest = new \phpbbgallery\core\contest($this->db, $this->gallery_config, 'phpbb_gallery_images', 'phpbb_gallery_contests');
+		$contest->end(5, 1, 1700003600);
+		$result = $contest->get_contest(1);
+		$this->assertEquals(2, $result['contest_first']);
+		$this->assertEquals(1, $result['contest_second']);
+
+		$this->user->expects($this->never())->method('format_date');
+		$this->gallery_rating->loader(2);
+		$this->assertSame(array('RATING_STRINGS', 2, 1.5), $this->gallery_rating->get_image_rating(0));
+		$this->assertSame(array('RATING_STRINGS_USER', 2, 1.5, 1), $this->gallery_rating->get_image_rating(1));
 	}
 
 	/*

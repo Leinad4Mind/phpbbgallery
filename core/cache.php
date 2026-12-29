@@ -16,6 +16,7 @@ class cache
 {
 	private $phpbb_cache;
 	private $phpbb_db;
+	private $albums;
 	protected $table_albums;
 	protected $table_images;
 
@@ -48,14 +49,21 @@ class cache
 
 	public function get_albums()
 	{
-		static $albums;
-
-		if (isset($albums))
+		$transaction = $this->phpbb_db->get_transaction();
+		if (!$transaction && isset($this->albums))
 		{
-			return $albums;
+			return $this->albums;
 		}
 
-		if (($albums = $this->phpbb_cache->get('_albums')) === false)
+		// Read the generation after the snapshot. A slow writer can put an old
+		// tree back after invalidation, even before it gets to recheck its write.
+		$cached = $transaction ? false : $this->phpbb_cache->get('_albums');
+		$generation = $this->phpbb_cache->get('_albums_generation');
+		if (isset($cached['generation'], $cached['albums']) && $generation === $cached['generation'])
+		{
+			$albums = $cached['albums'];
+		}
+		else
 		{
 			$sql = 'SELECT a.album_id, a.parent_id, a.album_name, a.album_type, a.left_id, a.right_id, a.album_user_id, a.display_in_rrc, a.album_auth_access
 				FROM ' . $this->table_albums. ' a
@@ -80,9 +88,20 @@ class cache
 				);
 			}
 			$this->phpbb_db->sql_freeresult($result);
-			$this->phpbb_cache->put('_albums', $albums);
+			if ($transaction || $generation !== $this->phpbb_cache->get('_albums_generation'))
+			{
+				return $albums;
+			}
+			$this->phpbb_cache->put('_albums', array('generation' => $generation, 'albums' => $albums));
+			// A later reader may already have published a valid tree. Leave
+			// the shared slot alone, but do not retain this stale snapshot.
+			if ($generation !== $this->phpbb_cache->get('_albums_generation'))
+			{
+				return $albums;
+			}
 		}
 
+		$this->albums = $albums;
 		return $albums;
 	}
 
@@ -163,24 +182,26 @@ class cache
 		$this->phpbb_cache->destroy('_images');
 	}
 
-	/**
-	* Destroy album cache
-	* Basically some tests fail due album cache not destroyed ...
-	* So lets try it now?
-	*/
+	/** Mark in-flight album reads as stale before clearing the shared snapshot. */
 	public function destroy_albums()
 	{
+		$this->albums = null;
+		$this->phpbb_cache->put('_albums_generation', unique_id());
 		$this->phpbb_cache->destroy('_albums');
 	}
 
 	/**
 	 * Destroy interface for phpbb_cache destroy
-	 * @param $target
-	 * @param bool $subtarget
+	 * @param string $target Cache key
+	 * @param string|false $subtarget Table name for SQL cache invalidation, or false to clear only the key
 	 */
 	public function destroy($target, $subtarget = false)
 	{
-		if ($subtarget)
+		if ($target === '_albums')
+		{
+			$this->destroy_albums();
+		}
+		else if ($subtarget)
 		{
 			$this->phpbb_cache->destroy($target, $subtarget);
 		}

@@ -87,6 +87,18 @@ class core_user_test extends core_base
 			$this->gallery_user->destroy();
 		}
 	}
+	public function test_switching_import_authors_discards_the_previous_personal_album()
+	{
+		$this->gallery_user->set_user_id(2);
+		$this->assertEquals(1, $this->gallery_user->get_data('personal_album_id'));
+		$this->gallery_user->set_user_id(3);
+		$this->assertFalse($this->gallery_user->entry_exists);
+		$this->assertEquals(0, $this->gallery_user->get_data('personal_album_id'));
+		$this->gallery_user->set_user_id(2, false);
+		$this->gallery_user->force_load();
+		$this->assertEquals(1, $this->gallery_user->get_data('personal_album_id'));
+	}
+
 	/**
 	* Test data for the test_update_data test
 	*

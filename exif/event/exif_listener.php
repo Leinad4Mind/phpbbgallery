@@ -153,7 +153,7 @@ class exif_listener implements EventSubscriberInterface
 
 	public function upload_prepare_file_before($event)
 	{
-		if (in_array($event['file']->get('extension'), array('jpg', 'jpeg')))
+		if (in_array(strtolower($event['file']->get('extension')), array('jpg', 'jpeg'), true))
 		{
 			$additional_sql_data = $event['additional_sql_data'];
 
@@ -238,13 +238,14 @@ class exif_listener implements EventSubscriberInterface
 	{
 		$this->user->add_lang_ext('phpbbgallery/exif', 'info_exif');
 
-		// To do (test contests)
-		if ($this->gallery_config->get('disp_exifdata') && ($event['image_data']['image_has_exif'] != \phpbbgallery\exif\exif::UNAVAILABLE) && (substr($event['image_data']['image_filename'], -4) == '.jpg') && function_exists('exif_read_data') /*&& ($this->gallery_auth->acl_check('m_status', $event['image_data']['image_album_id'], $event['album_data']['album_user_id']) || ($event['image_data']['image_contest'] != phpbb_ext_gallery_core_image::IN_CONTEST))*/)
+		$extension = strtolower(pathinfo($event['image_data']['image_filename'], PATHINFO_EXTENSION));
+		if ($this->gallery_config->get('disp_exifdata') && $event['image_data']['image_has_exif'] != \phpbbgallery\exif\exif::UNAVAILABLE
+			&& in_array($extension, array('jpg', 'jpeg'), true) && function_exists('exif_read_data'))
 		{
 			$exif = new \phpbbgallery\exif\exif($this->gallery_url->path('upload') . $event['image_data']['image_filename'], $event['image_id']);
 			$exif->interpret($event['image_data']['image_has_exif'], $event['image_data']['image_exif_data']);
 
-			if (!empty($exif->data["EXIF"]))
+			if (!empty($exif->data))
 			{
 				$exif->send_to_template($this->gallery_user->get_data('user_viewexif'));
 			}

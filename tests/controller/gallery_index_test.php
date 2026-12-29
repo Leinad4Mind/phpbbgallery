@@ -42,7 +42,7 @@ class gallery_index_test extends controller_base
 	}
 
 	// Add external function
-	public function create_datetime_callback($time = 'now', \DateTimeZone $timezone = null)
+	public function create_datetime_callback($time = 'now', ?\DateTimeZone $timezone = null)
 	{
 		$timezone = $timezone ?: $this->user->timezone;
 		return new \phpbb\datetime($this->user, $time, $timezone);

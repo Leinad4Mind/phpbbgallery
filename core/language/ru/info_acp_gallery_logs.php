@@ -41,6 +41,7 @@ $lang = array_merge($lang, array(
 	'LOG_ALBUM_DEL_IMAGES_ALBUMS'			=> '<strong>Удалён альбом, его фото и вложенные альбомы</strong><br />» %s',
 	'LOG_ALBUM_DEL_IMAGES_MOVE_ALBUMS'		=> '<strong>Удалён альбом и его фото, вложенные альбомы перемещены</strong> в %1$s<br />» %2$s',
 	'LOG_ALBUM_EDIT'						=> '<strong>Изменены параметры альбома</strong><br />» %s',
+	'LOG_ALBUM_FILE_DELETE_FAILED' => 'Не удалось удалить файл <strong>%s</strong> после удаления альбома.',
 	'LOG_ALBUM_MOVE_DOWN'					=> '<strong>Альбом перемещён</strong> %1$s <strong>ниже</strong> %2$s',
 	'LOG_ALBUM_MOVE_UP'						=> '<strong>Альбом перемещён</strong> %1$s <strong>выше</strong> %2$s',
 	'LOG_ALBUM_SYNC'						=> '<strong>Альбом синхронизирован</strong><br />» %s',

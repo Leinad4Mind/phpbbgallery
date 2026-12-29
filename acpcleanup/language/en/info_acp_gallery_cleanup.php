@@ -26,25 +26,33 @@ if (empty($lang) || !is_array($lang))
 $lang = array_merge($lang, [
 	'ACP_GALLERY_CLEANUP'				=> 'Cleanup gallery',
 
-	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Here you can delete some remains.',
+	'ACP_GALLERY_CLEANUP_EXPLAIN'	=> 'Here you can delete some remains. Cleanup skips incomplete uploads unless you delete their entire personal gallery.',
 
 	'CLEAN_AUTHORS_DONE'			=> 'Images without valid author deleted.',
-	'CLEAN_CHANGED'					=> 'Author changed to “Guest“.',
+	'CLEAN_CHANGED'					=> 'Author changed to “%s”.',
 	'CLEAN_COMMENTS_DONE'			=> 'Comments without valid author deleted.',
+	'CLEAN_COPY_REMAINS'			=> 'The copy “%s” in the import directory could not be removed and may be incomplete. Check it before importing or retrying the move.',
 	'CLEAN_ENTRIES_DONE'			=> 'Files without database-entry deleted.',
+	'CLEAN_ENTRIES_MOVED'			=> 'Files moved to the import directory.',
+	'CLEAN_ENTRIES_FAILED'			=> 'Some files could not be processed. Their originals were kept. Check the source and import directories before trying again.',
 	'CLEAN_GALLERY'					=> 'Clean gallery',
 	'CLEAN_GALLERY_ABORT'			=> 'Cleanup abort!',
-	'CLEAN_NO_ACTION'				=> 'No action completed. Something went wrong!',
+	'CLEAN_NO_ACTION'				=> 'No eligible items were found. Check the selection and scan again.',
 	'CLEAN_PERSONALS_DONE'			=> 'Personal albums without valid owner deleted.',
 	'CLEAN_PERSONALS_BAD_DONE'		=> 'Personal albums from selected users deleted.',
 	'CLEAN_PRUNE_DONE'				=> 'Successfully pruned images.',
 	'CLEAN_PRUNE_NO_PATTERN'		=> 'No search pattern.',
+	'CLEAN_RECOVERY_IMPORT'			=> 'In the import directory, “%1$s” could not be removed after the recovery copy “%2$s” was created. Check both names before importing.',
+	'CLEAN_RECOVERY_SOURCE'			=> 'In the source directory, “%2$s” could not be removed after “%1$s” was restored. Both names may refer to the same file.',
+	'CLEAN_SOURCE_CHANGED'			=> 'A source changed or disappeared during the move. Check both directories for the files and any copies named recovered-*. If an import file still has the same name as a source, rename the import file before retrying.',
+	'CLEAN_SOURCE_UNAVAILABLE'		=> 'The gallery source directory is unavailable. Check that it exists and is readable before trying again.',
 	'CLEAN_SOURCES_DONE'			=> 'Images without file deleted.',
 
 	'CONFIRM_CLEAN'					=> 'This step can not be undone!',
 	'CONFIRM_CLEAN_AUTHORS'			=> 'Delete images without valid author?',
 	'CONFIRM_CLEAN_COMMENTS'		=> 'Delete comments without valid author?',
 	'CONFIRM_CLEAN_ENTRIES'			=> 'Delete files without database-entry?',
+	'CONFIRM_MOVE_ENTRIES'			=> 'Move the selected files to the import directory? Existing files will be kept.',
 	'CONFIRM_CLEAN_PERSONALS'		=> 'Delete personal albums without valid owner?<br /><strong>» %s</strong>',
 	'CONFIRM_CLEAN_PERSONALS_BAD'	=> 'Delete personal albums from selected users?<br /><strong>» %s</strong>',
 	'CONFIRM_CLEAN_SOURCES'			=> 'Delete images without file?',
@@ -80,5 +88,4 @@ $lang = array_merge($lang, [
 	'CLEAN_USER_NOT_FOUND'	=> 'The user you selected does not exists!',
 
 	'GALLERY_CORE_NOT_FOUND'		=> 'phpBB Gallery Core extension must be installed and enabled first.',
-	'EXTENSION_ENABLE_SUCCESS'		=> 'The extension has been enabled successfully.',
 ]);

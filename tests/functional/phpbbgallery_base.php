@@ -33,6 +33,7 @@ class phpbbgallery_base extends \phpbb_functional_test_case
 		WHERE ext_name = \'' . $ext . '\'';
 		$result = $this->db->sql_query($sql);
 		$row = $this->db->sql_fetchrow($result);
+		$this->db->sql_freeresult($result);
 		return $row['ext_active'];
 	}
 	public function get_user_id($username)

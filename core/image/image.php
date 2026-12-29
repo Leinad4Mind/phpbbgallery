@@ -159,6 +159,17 @@ class image
 		return $row;
 	}
 
+	public function can_delete_files($filenames)
+	{
+		return $this->file->can_delete($filenames);
+	}
+
+	/** Remove the physical files after commit and return any paths that still need cleanup. */
+	public function delete_files($filenames)
+	{
+		return $this->file->delete($filenames);
+	}
+
 	/**
 	 * Delete an image completely.
 	 *
@@ -171,24 +182,71 @@ class image
 	 */
 	public function delete_images($images, $filenames = array(), $resync_albums = true, $skip_files = false)
 	{
-		$phpbb_gallery_contest = $this->contest;
+		return $this->remove_images($images, $filenames, $resync_albums, $skip_files);
+	}
+
+	/** Do not prune an upload another request has just published. */
+	public function delete_orphans($images, $filenames = array(), &$removed = null)
+	{
+		$scope = ' AND image_status = ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
+		return $this->remove_images($images, $filenames, false, false, $scope, null, $removed);
+	}
+
+	/** Restrict both the removal and its dependent rows to the moderated album. */
+	public function delete_moderated_images($images, $filenames, $album_id, callable $delete_related, &$removed = null, $pending_only = false, &$error = null)
+	{
+		$scope = ' AND image_album_id = ' . (int) $album_id;
+		$scope .= $pending_only ? ' AND image_status = ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED :
+			' AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN;
+		$error = 'SQL_ERROR_OCCURRED';
+		return $this->remove_images($images, $filenames, true, false, $scope, $delete_related, $removed, $error);
+	}
+
+	/** Return true only if this operation changed the driver's error mode. */
+	private function enable_error_returns()
+	{
+		if (!empty($this->db->return_on_error))
+		{
+			return false;
+		}
+
+		$this->db->sql_return_on_error(true);
+		return true;
+	}
+
+	private function finish_moderation($own_transaction, $changed_error_mode)
+	{
+		try
+		{
+			if ($own_transaction && $this->db->get_transaction())
+			{
+				$this->db->sql_transaction('rollback');
+			}
+		}
+		finally
+		{
+			if ($changed_error_mode)
+			{
+				$this->db->sql_return_on_error(false);
+			}
+		}
+	}
+
+	private function remove_images($images, $filenames, $resync_albums, $skip_files, $scope = '', $delete_related = null, &$removed = null, &$error = null)
+	{
+		$removed = array();
 		if (empty($images))
 		{
-			return;
+			return true;
+		}
+		// Nested callers must defer file removal until their own commit.
+		if (!$skip_files && $this->db->get_transaction())
+		{
+			return false;
 		}
 		if (!$skip_files)
 		{
-			// Delete the files from the disc...
-			$need_filenames = array();
-			foreach ($images as $image)
-			{
-				if (!isset($filenames[$image]))
-				{
-					$need_filenames[] = $image;
-				}
-			}
-			$filenames = array_merge($filenames, self::get_filenames($need_filenames));
-			$this->file->delete($filenames);
+			$filenames += $this->get_filenames(array_diff($images, array_keys($filenames)));
 		}
 
 		/**
@@ -202,59 +260,154 @@ class image
 		$vars = array('images', 'filenames');
 		extract($this->phpbb_dispatcher->trigger_event('phpbbgallery.core.image.delete_images', compact($vars)));
 
-		$sql = 'SELECT *
+		$sql = 'SELECT image_id, image_album_id, image_filename, image_status, image_user_id, image_comments, image_contest_rank
 			FROM ' . $this->table_images . '
-			WHERE ' . $this->db->sql_in_set('image_id', $images);
-		$result = $this->db->sql_query($sql);
-		$resync_album_ids = $resync_contests = $targets = array();
-		while ($row = $this->db->sql_fetchrow($result))
+			WHERE ' . $this->db->sql_in_set('image_id', $images, false, true);
+		$result = $this->db->sql_query($sql . $scope . ' ORDER BY image_id');
+		if (!$result)
 		{
-			if ($row['image_contest_rank'])
-			{
-				$resync_contests[] = (int) $row['image_album_id'];
-			}
-			$resync_album_ids[] = (int) $row['image_album_id'];
-			if ($row['image_status'] == (int) \phpbbgallery\core\block::STATUS_UNAPPROVED)
-			{
-				$targets[$row['image_album_id']][$row['image_id']] = $row['image_user_id'];
-			}
+			return false;
 		}
-
-		// Let's prepare notifications
-		if (!empty($targets))
-		{
-			foreach ($targets as $album => $target)
-			{
-
-				$data = array(
-					'targets'	=> array((int) current($target)),
-					'album_id'	=> $album,
-					'last_image'	=> key($target),
-				);
-				$this->notification_helper->notify('not_approved', $data);
-			}
-
-		}
-
+		$rows = $this->db->sql_fetchrowset($result);
 		$this->db->sql_freeresult($result);
-		$resync_contests = array_unique($resync_contests);
-		$resync_album_ids = array_unique($resync_album_ids);
 
-		$sql = 'DELETE FROM ' . $this->table_images . '
-			WHERE ' . $this->db->sql_in_set('image_id', $images);
-		$this->db->sql_query($sql);
-
-		// The images need to be deleted, before we grab the new winners.
-		$phpbb_gallery_contest->resync_albums($resync_contests);
-		if ($resync_albums)
+		$own_transaction = !$this->db->get_transaction();
+		if (!$own_transaction && count($rows) !== count(array_unique($images)))
 		{
-			foreach ($resync_album_ids as $album_id)
+			return false;
+		}
+		if ($own_transaction && !$this->db->sql_transaction('begin'))
+		{
+			return false;
+		}
+		$deleted = $counts = $albums = $contests = $targets = array();
+		$changed_error_mode = $delete_related && $this->enable_error_returns();
+		try
+		{
+			// Acquire album locks before photo rows, in the same order as
+			// publication. A tree deletion already owns its transaction.
+			if ($own_transaction && $resync_albums)
 			{
-				$this->album->update_info($album_id);
+				$album_ids = array_unique(array_map('intval', array_column($rows, 'image_album_id')));
+				sort($album_ids);
+				foreach ($album_ids as $album)
+				{
+					if (!$this->album->lock_image_count($album))
+					{
+						return false;
+					}
+				}
+			}
+
+			// A second moderator may have read the same selection. Only the
+			// request that removes the observed row owns its files and credits.
+			foreach ($rows as $row)
+			{
+				$id = (int) $row['image_id'];
+				$album = (int) $row['image_album_id'];
+				$status = (int) $row['image_status'];
+				$author = (int) $row['image_user_id'];
+				$sql = 'DELETE FROM ' . $this->table_images . '
+					WHERE ' . $this->db->sql_build_array('DELETE', array(
+						'image_id'			=> $id,
+						'image_album_id'	=> $album,
+						'image_status'		=> $status,
+						'image_user_id'		=> $author,
+						'image_comments'	=> (int) $row['image_comments'],
+						'image_filename'	=> (string) $row['image_filename'],
+					));
+				if (!$this->db->sql_query($sql))
+				{
+					return false;
+				}
+				if ($this->db->sql_affectedrows() != 1)
+				{
+					if (!$own_transaction)
+					{
+						// An enclosing album removal must roll back the whole tree.
+						return false;
+					}
+					continue;
+				}
+
+				$deleted[$id] = $row['image_filename'];
+				$albums[$album] = $album;
+				if ($row['image_contest_rank'])
+				{
+					$contests[$album] = $album;
+				}
+				if ($status === \phpbbgallery\core\block::STATUS_UNAPPROVED)
+				{
+					$targets[$album][$id] = $author;
+				}
+				else if ($status === \phpbbgallery\core\block::STATUS_APPROVED || $status === \phpbbgallery\core\block::STATUS_LOCKED)
+				{
+					if (!isset($counts[$author]))
+					{
+						$counts[$author] = array('image_user_id' => $author, 'images' => 0, 'comments' => 0);
+					}
+					$counts[$author]['images']++;
+					$counts[$author]['comments'] += (int) $row['image_comments'];
+				}
+			}
+
+			if ($deleted && $delete_related)
+			{
+				if (!$this->can_delete_files($deleted))
+				{
+					$error = 'NO_WRITE_ACCESS';
+					return false;
+				}
+				$delete_related(array_keys($deleted));
+			}
+			if (!$this->db->get_transaction())
+			{
+				return false;
+			}
+			ksort($counts);
+			$this->apply_counts($counts, false);
+			if (!$this->db->get_transaction())
+			{
+				return false;
+			}
+			$this->contest->resync_albums(array_values($contests));
+			if ($resync_albums)
+			{
+				foreach ($albums as $album)
+				{
+					$this->album->update_info($album);
+				}
+			}
+			if (!$this->db->get_transaction() || ($own_transaction && !$this->db->sql_transaction('commit')))
+			{
+				return false;
 			}
 		}
+		finally
+		{
+			$this->finish_moderation($own_transaction, $changed_error_mode);
+		}
 
-		return true;
+		$removed = $deleted;
+		$failed = $deleted && !$skip_files && $this->delete_files($deleted);
+		if ($failed)
+		{
+			$error = 'GALLERY_DELETE_FILES_REMAIN';
+		}
+		foreach ($targets as $album => $target)
+		{
+			// Rows are processed by ascending ID. Retain the last ID of each
+			// author, even when several authors share the same album.
+			$last_by_author = array_flip($target);
+			$this->notification_helper->notify('not_approved', array(
+				'targets'	=> array_keys($last_by_author),
+				'last_by_author' => $last_by_author,
+				'album_id'	=> $album,
+				'last_image'	=> max(array_keys($target)),
+			));
+		}
+
+		return !$failed;
 	}
 
 	/**
@@ -397,7 +550,7 @@ class image
 	*
 	* @param	array	$image_id_ary	array with the image_ids which changed their status
 	* @param	bool	$add			are we adding or removing the images
-	* @param	bool	$readd			is it possible that there are images which aren't really changed
+	* @param	bool	$readd			Count pending images instead of visible images.
 	*/
 	public function handle_counter($image_id_ary, $add, $readd = false)
 	{
@@ -406,47 +559,70 @@ class image
 			return;
 		}
 
+		// Locked photos remain visible. A pending photo first counts on approval or lock.
+		$statuses = $readd ? array(\phpbbgallery\core\block::STATUS_UNAPPROVED) :
+			array(\phpbbgallery\core\block::STATUS_APPROVED, \phpbbgallery\core\block::STATUS_LOCKED);
+		$sql = 'SELECT image_user_id, COUNT(image_id) AS images, SUM(image_comments) AS comments
+			FROM ' . $this->table_images . '
+			WHERE ' . $this->db->sql_in_set('image_status', $statuses) . '
+				AND ' . $this->db->sql_in_set('image_id', (array) $image_id_ary) . '
+			GROUP BY image_user_id
+			ORDER BY image_user_id';
+		$result = $this->db->sql_query($sql);
+		$counts = $this->db->sql_fetchrowset($result);
+		$this->db->sql_freeresult($result);
+
+		$this->apply_counts($counts, $add);
+	}
+
+	/** Apply per-author totals in stable order for both status changes and deletions. */
+	private function apply_counts($counts, $add)
+	{
+		$transaction = $this->db->get_transaction();
 		$num_images = $num_comments = 0;
-		$sql = 'SELECT SUM(image_comments) as comments
-			FROM ' . $this->table_images .'
-			WHERE image_status ' . (($readd) ? '=' : '<>') . ' ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED . '
-				AND ' . $this->db->sql_in_set('image_id', $image_id_ary) . '
-			GROUP BY image_user_id';
-		$result = $this->db->sql_query($sql);
-		$num_comments = $this->db->sql_fetchfield('comments');
-		$this->db->sql_freeresult($result);
-
-		$sql = 'SELECT COUNT(image_id) images, image_user_id
-			FROM ' . $this->table_images .' 
-			WHERE image_status ' . (($readd) ? '=' : '<>') . ' ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED . '
-				AND ' . $this->db->sql_in_set('image_id', $image_id_ary) . '
-			GROUP BY image_user_id';
-		$result = $this->db->sql_query($sql);
-
-		while ($row = $this->db->sql_fetchrow($result))
+		foreach ($counts as $row)
 		{
-			$sql_ary = array(
-				'user_id'				=> (int) $row['image_user_id'],
-				'user_images'			=> (int) $row['images'],
-			);
-			//@todo: phpbb_gallery_hookup::add_image($row['image_user_id'], (($add) ? $row['images'] : 0 - $row['images']));
+			$num_images += (int) $row['images'];
+			$num_comments += (int) $row['comments'];
 
-			$num_images = $num_images + $row['images'];
-
-			$this->gallery_user->set_user_id((int) $row['image_user_id'], false);
-			$this->gallery_user->update_images((($add) ? $row['images'] : 0 - $row['images']));
+			// Keep the shared user service bound to the current session.
+			$member = $this->gallery_user;
+			if (!$member->is_user($row['image_user_id']))
+			{
+				$member = clone $this->gallery_user;
+				$member->set_user_id($row['image_user_id']);
+			}
+			if ($add || $member->entry_exists !== false)
+			{
+				$member->update_images($add ? (int) $row['images'] : -(int) $row['images']);
+				// phpBB automatically rolls back the transaction on an insert error.
+				if ($transaction && !$this->db->get_transaction())
+				{
+					return;
+				}
+			}
 		}
-		$this->db->sql_freeresult($result);
+
+		if (!$num_images)
+		{
+			return;
+		}
 
 		if ($add)
 		{
 			$this->gallery_config->inc('num_images', (int) $num_images);
-			$this->gallery_config->inc('num_comments', (int) $num_comments);
+			if (!$transaction || $this->db->get_transaction())
+			{
+				$this->gallery_config->inc('num_comments', (int) $num_comments);
+			}
 		}
 		else
 		{
 			$this->gallery_config->dec('num_images', (int) $num_images);
-			$this->gallery_config->dec('num_comments', (int) $num_comments);
+			if (!$transaction || $this->db->get_transaction())
+			{
+				$this->gallery_config->dec('num_comments', (int) $num_comments);
+			}
 		}
 	}
 
@@ -477,6 +653,12 @@ class image
 	 */
 	public function get_image_ids_by_album($image_ids, $album_id)
 	{
+		return array_keys($this->get_album_image_names($image_ids, $album_id));
+	}
+
+	/** Read names and IDs together, without reusing a previous move's cached selection. */
+	private function get_album_image_names($image_ids, $album_id)
+	{
 		$image_ids = array_values(array_unique(array_map('intval', (array) $image_ids)));
 		$album_id = (int) $album_id;
 		if (empty($image_ids) || !$album_id)
@@ -484,139 +666,322 @@ class image
 			return array();
 		}
 
-		$sql = 'SELECT image_id
+		$sql = 'SELECT image_id, image_name
 			FROM ' . $this->table_images . '
 			WHERE image_album_id = ' . (int) $album_id . '
 				AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
 				AND ' . $this->db->sql_in_set('image_id', $image_ids);
 		$result = $this->db->sql_query($sql);
-		$scoped_ids = array();
+		if (!$result)
+		{
+			return array();
+		}
+		// Preserve the requested order and keep empty or numeric titles.
+		$names = array_fill_keys($image_ids, null);
 		while ($row = $this->db->sql_fetchrow($result))
 		{
-			$scoped_ids[] = (int) $row['image_id'];
+			$names[(int) $row['image_id']] = (string) $row['image_name'];
 		}
 		$this->db->sql_freeresult($result);
 
-		return array_values(array_intersect($image_ids, $scoped_ids));
+		return array_filter($names, 'is_string');
+	}
+
+	/** Recover a source lost during COMMIT under the same lock as publication and removal. */
+	public function recover_upload($album_id, $image_id, callable $restore)
+	{
+		if (!$this->db->sql_transaction('begin') || !$this->album->lock_image_count($album_id))
+		{
+			return false;
+		}
+		$restored = $restore($album_id);
+		if ($restored === null || !$this->db->get_transaction())
+		{
+			// A different request owns the row now. The caller rolls back the lock.
+			return false;
+		}
+		if ($restored)
+		{
+			return $this->db->sql_transaction('commit');
+		}
+
+		// If the disk also refused recovery, return to a draft without sending
+		// approval notifications or leaving an inaccessible photo credited.
+		$this->handle_counter(array($image_id), false);
+		$sql = 'UPDATE ' . $this->table_images . '
+			SET image_status = ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
+			WHERE image_id = ' . (int) $image_id . '
+				AND image_album_id = ' . (int) $album_id;
+		if (!$this->db->get_transaction() || !$this->db->sql_query($sql) || $this->db->sql_affectedrows() != 1)
+		{
+			return false;
+		}
+		$this->album->update_info($album_id);
+		if ($this->db->get_transaction())
+		{
+			$this->db->sql_transaction('commit');
+		}
+		return false;
+	}
+
+	/** Claim a single pending upload and its credit under the album lock. */
+	public function publish_upload($album_id, $image_id, $filename, $changes, &$error)
+	{
+		$slots = $this->album->lock_publication_slots($album_id, true);
+		if ($slots === false)
+		{
+			return false;
+		}
+		if (!$slots)
+		{
+			$error = 'QUOTA_REACHED';
+			return false;
+		}
+
+		// A staged file can disappear while the author edits the details or
+		// while this request waits for the album lock. Keep the draft for retry.
+		$source = $this->url->path('upload') . $filename;
+		clearstatcache(true, $source);
+		if (!is_file($source) || !is_readable($source) || !@filesize($source))
+		{
+			$error = 'INVALID_IMAGE';
+			return false;
+		}
+
+		$sql = 'UPDATE ' . $this->table_images . '
+			SET ' . $this->db->sql_build_array('UPDATE', $changes) . '
+			WHERE image_id = ' . (int) $image_id . '
+				AND image_album_id = ' . (int) $album_id . '
+				AND image_user_id = ' . (int) $this->user->data['user_id'] . '
+				AND image_status = ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . "
+				AND image_filename = '" . $this->db->sql_escape($filename) . "'";
+		if (!$this->db->sql_query($sql))
+		{
+			return false;
+		}
+		if ($this->db->sql_affectedrows() != 1)
+		{
+			$error = 'UPLOAD_NO_FILE';
+			return false;
+		}
+
+		$this->album->update_info($album_id);
+		if (!$this->db->get_transaction())
+		{
+			return false;
+		}
+		// Another request may have created the member's Gallery row while we waited.
+		$this->gallery_user->load_data();
+		if (!$this->db->get_transaction())
+		{
+			return false;
+		}
+		$this->handle_counter(array($image_id), true);
+		return $this->db->get_transaction();
 	}
 
 	/**
-	* Approve image
-	* @param (array)	$image_id_ary	The image ID array to be approved
-	* @param (int)		$album_id	The album image is approved to (just save some queries for log)
-	* return 0 on success
-	*/
-	public function approve_images($image_id_ary, $album_id)
+	 * Only the request that changes the observed status may update credits or
+	 * notify members. Process overlapping selections in the same lock order.
+	 *
+	 * @return array|false|null Changed rows, false for a full album, null on database failure.
+	 */
+	private function change_status($image_ids, $album_id, $status)
 	{
-		$image_id_ary = $this->get_image_ids_by_album($image_id_ary, $album_id);
-		if (empty($image_id_ary))
+		$image_ids = array_unique(array_map('intval', (array) $image_ids));
+		if (empty($image_ids) || !(int) $album_id)
 		{
-			return;
+			return array();
 		}
 
-		$sql = 'SELECT image_id, image_name, image_user_id
-			FROM ' . $this->table_images . ' 
-			WHERE image_status = 0
-				AND image_album_id = ' . (int) $album_id . '
-				AND ' . $this->db->sql_in_set('image_id', $image_id_ary);
-		$result = $this->db->sql_query($sql);
-		$targets = array();
-		while ($row = $this->db->sql_fetchrow($result))
+		$pending = \phpbbgallery\core\block::STATUS_UNAPPROVED;
+		$changed = $counted = array();
+		$own_transaction = !$this->db->get_transaction();
+		if ($own_transaction && !$this->db->sql_transaction('begin'))
 		{
-			$this->gallery_log->add_log('moderator', 'approve', $album_id, $row['image_id'], array('LOG_GALLERY_APPROVED', $row['image_name']));
-			$targets[] = $row['image_user_id'];
-			$last_img = $row['image_id'];
+			return null;
 		}
-		$this->db->sql_freeresult($result);
-		if (!empty($targets))
+		$changed_error_mode = $own_transaction && $this->enable_error_returns();
+		try
+		{
+			// Another moderator may have changed the same pending photos while
+			// this request waited for a slot. Read their status under the lock.
+			$slots = $status === $pending ? $this->album->lock_image_count($album_id) :
+				$this->album->lock_publication_slots($album_id);
+			if ($slots === false)
+			{
+				return null;
+			}
+			$sql = 'SELECT image_id, image_status, image_name, image_user_id
+				FROM ' . $this->table_images . '
+				WHERE image_album_id = ' . (int) $album_id . '
+					AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
+					AND image_status <> ' . (int) $status . '
+					AND ' . $this->db->sql_in_set('image_id', $image_ids) . '
+				ORDER BY image_id ASC';
+			$result = $this->db->sql_query($sql);
+			if (!$result)
+			{
+				return null;
+			}
+			$rows = $this->db->sql_fetchrowset($result);
+			$this->db->sql_freeresult($result);
+			if (!$rows)
+			{
+				return array();
+			}
+
+			if ($status !== $pending)
+			{
+				$required = 0;
+				foreach ($rows as $row)
+				{
+					if ((int) $row['image_status'] === $pending)
+					{
+						$required++;
+					}
+				}
+				if ($required > $slots)
+				{
+					return false;
+				}
+			}
+			foreach ($rows as $row)
+			{
+				$sql = 'UPDATE ' . $this->table_images . '
+					SET image_status = ' . (int) $status . '
+					WHERE image_id = ' . (int) $row['image_id'] . '
+						AND image_album_id = ' . (int) $album_id . '
+						AND image_status = ' . (int) $row['image_status'];
+				if (!$this->db->sql_query($sql))
+				{
+					return null;
+				}
+				if ($this->db->sql_affectedrows() == 1)
+				{
+					$changed[] = $row;
+					if ($status === $pending || (int) $row['image_status'] === $pending)
+					{
+						$counted[] = (int) $row['image_id'];
+					}
+				}
+			}
+
+			// Count the new status under the same transaction. Approved and locked
+			// photos are both visible, so switching between them costs no credits.
+			$this->handle_counter($counted, $status !== $pending, $status === $pending);
+			if (!$this->db->get_transaction() || ($own_transaction && !$this->db->sql_transaction('commit')))
+			{
+				return null;
+			}
+		}
+		finally
+		{
+			$this->finish_moderation($own_transaction, $changed_error_mode);
+		}
+
+		if ($changed)
+		{
+			$this->contest->resync_albums(array($album_id));
+		}
+		return $changed;
+	}
+
+	public function approve_images($image_id_ary, $album_id)
+	{
+		$rows = $this->change_status($image_id_ary, $album_id, \phpbbgallery\core\block::STATUS_APPROVED);
+		if (!is_array($rows))
+		{
+			return $rows;
+		}
+		$targets = array();
+		foreach ($rows as $row)
+		{
+			if ((int) $row['image_status'] === \phpbbgallery\core\block::STATUS_UNAPPROVED)
+			{
+				$this->gallery_log->add_log('moderator', 'approve', $album_id, $row['image_id'], array('LOG_GALLERY_APPROVED', $row['image_name']));
+				$targets[] = (int) $row['image_user_id'];
+				$last_img = $row['image_id'];
+			}
+		}
+		if ($targets)
 		{
 			$data = array(
-				'targets'	=> $targets,
+				'targets'	=> array_values(array_unique($targets)),
 				'album_id'	=> $album_id,
 				'last_image'	=> $last_img,
 			);
 			$this->notification_helper->notify('approved', $data);
 			$this->notification_helper->new_image($data);
 		}
-		$this->handle_counter($image_id_ary, true, true);
-
-		$sql = 'UPDATE ' . $this->table_images . '
-			SET image_status = ' . (int) \phpbbgallery\core\block::STATUS_APPROVED . '
-			WHERE image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
-				AND image_album_id = ' . (int) $album_id . '
-				AND ' . $this->db->sql_in_set('image_id', $image_id_ary);
-		$this->db->sql_query($sql);
+		return count($rows);
 	}
 
-	/**
-	* UnApprove image
-	* @param (array)	$image_id_ary	The image ID array to be unapproved
-	* @param (int)		$album_id	The album image is approved to (just save some queries for log)
-	*/
 	public function unapprove_images($image_id_ary, $album_id)
 	{
-		$image_id_ary = $this->get_image_ids_by_album($image_id_ary, $album_id);
-		if (empty($image_id_ary))
+		$rows = $this->change_status($image_id_ary, $album_id, \phpbbgallery\core\block::STATUS_UNAPPROVED);
+		if ($rows === null)
 		{
-			return;
+			return null;
 		}
-
-		self::handle_counter($image_id_ary, false);
-
-		$sql = 'UPDATE ' . $this->table_images .' 
-			SET image_status = ' . (int) \phpbbgallery\core\block::STATUS_UNAPPROVED . '
-			WHERE image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
-				AND image_album_id = ' . (int) $album_id . '
-				AND ' . $this->db->sql_in_set('image_id', $image_id_ary);
-		$this->db->sql_query($sql);
-
-		$sql = 'SELECT image_id, image_name
-			FROM ' . $this->table_images .' 
-			WHERE image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
-				AND image_album_id = ' . (int) $album_id . '
-				AND ' . $this->db->sql_in_set('image_id', $image_id_ary);
-		$result = $this->db->sql_query($sql);
-		while ($row = $this->db->sql_fetchrow($result))
+		foreach ($rows as $row)
 		{
 			$this->gallery_log->add_log('moderator', 'unapprove', $album_id, $row['image_id'], array('LOG_GALLERY_UNAPPROVED', $row['image_name']));
 		}
-		$this->db->sql_freeresult($result);
+		return count($rows);
 	}
 
 	/**
-	 * Move image
-	 * @param (int)    $image_id    The image that we want to move_uploaded_file
-	 * @param $image_id_ary
-	 * @param $album_id
-	 * @internal param $ (int)    $album_id    The album we want to move image to
+	 * Move selected images with any accompanying edit in the same statement.
+	 * @return bool False when the selection could not be moved in full.
 	 */
-	public function move_image($image_id_ary, $album_id, $source_album_id)
+	public function move_image($image_id_ary, $album_id, $source_album_id, array $changes = array())
 	{
-		$image_id_ary = $this->get_image_ids_by_album($image_id_ary, $source_album_id);
-		if (empty($image_id_ary))
+		$names = $this->get_album_image_names($image_id_ary, $source_album_id);
+		$image_id_ary = array_keys($names);
+		if (empty($image_id_ary) || (int) $album_id === (int) $source_album_id)
 		{
-			return;
+			return false;
 		}
 
 		$target_data = $this->album->get_info($album_id);
+		$changes = array(
+			'image_album_id' => (int) $album_id,
+			'image_contest' => 0,
+			'image_contest_rank' => 0,
+			'image_contest_end' => 0,
+		) + $changes;
 
-		// Store images to cache (so we can log them)
-		$image_cache = $this->gallery_cache->get_images($image_id_ary);
-		//TO DO - Contests
 		$sql = 'UPDATE ' . $this->table_images . '
-			SET image_album_id = ' . (int) $album_id . '
+			SET ' . $this->db->sql_build_array('UPDATE', $changes) . '
 			WHERE image_album_id = ' . (int) $source_album_id . '
+				AND image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
 				AND ' . $this->db->sql_in_set('image_id', $image_id_ary);
-		$this->db->sql_query($sql);
+		$own_transaction = !$this->db->get_transaction();
+		$changed_error_mode = $this->enable_error_returns();
+		try
+		{
+			if (($own_transaction && !$this->db->sql_transaction('begin')) ||
+				!$this->db->sql_query($sql) || $this->db->sql_affectedrows() != count($image_id_ary) ||
+				!$this->gallery_report->move_images($image_id_ary, $album_id) ||
+				($own_transaction && !$this->db->sql_transaction('commit')))
+			{
+				return false;
+			}
+		}
+		finally
+		{
+			$this->finish_moderation($own_transaction, $changed_error_mode);
+		}
 
-		$this->gallery_report->move_images($image_id_ary, $album_id);
+		$this->contest->resync_albums(array($source_album_id, $album_id));
 
 		foreach ($image_id_ary as $image)
 		{
-			$this->gallery_log->add_log('moderator', 'move', 0, $image, array('LOG_GALLERY_MOVED', $image_cache[$image]['image_name'], $target_data['album_name']));
+			$this->gallery_log->add_log('moderator', 'move', 0, $image, array('LOG_GALLERY_MOVED', $names[$image], $target_data['album_name']));
 		}
 		$this->gallery_cache->destroy_images();
-		//You will need to take care for album sync for the target and source
+		return true;
 	}
 
 	/**
@@ -626,32 +991,16 @@ class image
 	*/
 	public function lock_images($image_id_ary, $album_id)
 	{
-		$image_id_ary = $this->get_image_ids_by_album($image_id_ary, $album_id);
-		if (empty($image_id_ary))
+		$rows = $this->change_status($image_id_ary, $album_id, \phpbbgallery\core\block::STATUS_LOCKED);
+		if (!is_array($rows))
 		{
-			return;
+			return $rows;
 		}
-
-		self::handle_counter($image_id_ary, false);
-
-		$sql = 'UPDATE ' . $this->table_images . ' 
-			SET image_status = ' . (int) \phpbbgallery\core\block::STATUS_LOCKED . '
-			WHERE image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
-				AND image_album_id = ' . (int) $album_id . '
-				AND ' . $this->db->sql_in_set('image_id', $image_id_ary);
-		$this->db->sql_query($sql);
-
-		$sql = 'SELECT image_id, image_name
-			FROM ' . $this->table_images . ' 
-			WHERE image_status <> ' . (int) \phpbbgallery\core\block::STATUS_ORPHAN . '
-				AND image_album_id = ' . (int) $album_id . '
-				AND ' . $this->db->sql_in_set('image_id', $image_id_ary);
-		$result = $this->db->sql_query($sql);
-		while ($row = $this->db->sql_fetchrow($result))
+		foreach ($rows as $row)
 		{
 			$this->gallery_log->add_log('moderator', 'lock', $album_id, $row['image_id'], array('LOG_GALLERY_LOCKED', $row['image_name']));
 		}
-		$this->db->sql_freeresult($result);
+		return count($rows);
 	}
 
 	/**

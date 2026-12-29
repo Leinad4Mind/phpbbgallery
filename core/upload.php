@@ -121,8 +121,12 @@ class upload
 	private $file_descriptions = array();
 	private $file_names = array();
 	private $file_rotating = array();
-	/** @var array Names from the archive, by the name the entry was extracted under */
-	private $zip_entry_names = array();
+	/** @var array Original name and archive position keyed by generated file name */
+	private $zip_entries = array();
+	private $next_position = 0;
+	private $position = 0;
+	private $image_positions = array();
+	private $error_positions = array();
 
 	var $min_width = 0;
 	var $min_height = 0;
@@ -208,14 +212,26 @@ class upload
 		//$this->files = $this->form_upload('files');
 		$files = $this->file_upload->handle_upload('phpbbgallery.core.files.types.multiform', 'files');
 
+		// Multipart forms can include unused file inputs. Only selected files consume slots.
+		$files = array_filter($files, function ($file)
+		{
+			return $file->get('uploadname') !== '';
+		});
+		if ($this->file_limit && count($files) > $this->file_limit - $this->uploaded_files)
+		{
+			$this->quota_error();
+			return false;
+		}
 		foreach ($files as $var)
 		{
-			$this->file = $var;
-			if (!$this->file->get('uploadname'))
+			$this->position = ++$this->next_position;
+			if ($this->file_limit && $this->uploaded_files >= $this->file_limit)
 			{
-				return false;
+				// An archive earlier in this request may already have filled the batch.
+				$this->quota_error();
+				break;
 			}
-
+			$this->file = $var;
 			if ($this->file->get('extension') == 'zip')
 			{
 				$this->zip_file = $this->file;
@@ -228,6 +244,7 @@ class upload
 				{
 					$this->uploaded_files++;
 					$this->images[] = (int) $image_id;
+					$this->image_positions[$image_id] = $this->position;
 				}
 			}
 		}
@@ -256,6 +273,9 @@ class upload
 			return false;
 		}
 
+		$uploadname = $this->zip_file->get('uploadname');
+		$error_count = count($this->errors);
+		$uploaded = $this->uploaded_files;
 		$extracted = $this->extract_zip($this->zip_file->get('destination_file'), $tmp_dir);
 
 		$this->zip_file->remove();
@@ -268,10 +288,28 @@ class upload
 		// Remove zip from allowed extensions
 		$this->file_upload->set_allowed_extensions($this->get_allowed_types(false, true));
 
-		$this->read_zip_folder($tmp_dir);
+		$read = $this->read_zip_folder($tmp_dir);
 
-		// Read zip from allowed extensions
+		// Restore ZIP support for later files in the same request.
 		$this->file_upload->set_allowed_extensions($this->get_allowed_types());
+
+		if (!$read)
+		{
+			$this->zip_read_error($uploadname);
+			return false;
+		}
+
+		// An archive containing no supported photos must not look like a missing file input.
+		if ($uploaded === $this->uploaded_files && $error_count === count($this->errors))
+		{
+			$this->new_error($this->language->lang('UPLOAD_ERROR', $uploadname, $this->language->lang('NO_IMAGES_FOUND')));
+		}
+	}
+
+	private function zip_read_error($name)
+	{
+		$message = $this->language->lang('GENERAL_UPLOAD_ERROR', $this->gallery_url->path('import_noroot'));
+		$this->new_error($this->language->lang('UPLOAD_ERROR', $name, $message));
 	}
 
 	/**
@@ -290,26 +328,28 @@ class upload
 
 		if (!class_exists('ZipArchive'))
 		{
-			$this->new_error($this->language->lang('UPLOAD_ERROR', $uploadname, $this->language->lang('GENERAL_UPLOAD_ERROR', $this->gallery_url->path('import_noroot'))));
+			$this->zip_read_error($uploadname);
 			return false;
 		}
 
 		$zip = new \ZipArchive();
 		if ($zip->open($archive) !== true)
 		{
-			$this->new_error($this->language->lang('UPLOAD_ERROR', $uploadname, $this->language->lang('GENERAL_UPLOAD_ERROR', $this->gallery_url->path('import_noroot'))));
+			$this->zip_read_error($uploadname);
 			return false;
 		}
 
 		if (!is_dir($tmp_dir) && !@mkdir($tmp_dir, 0755, true))
 		{
 			$zip->close();
-			$this->new_error($this->language->lang('UPLOAD_ERROR', $uploadname, $this->language->lang('GENERAL_UPLOAD_ERROR', $this->gallery_url->path('import_noroot'))));
+			$this->zip_read_error($uploadname);
 			return false;
 		}
 
+		$this->zip_entries = array();
 		for ($i = 0; $i < $zip->numFiles; $i++)
 		{
+			$this->position = ++$this->next_position;
 			$name = (string) $zip->getNameIndex($i);
 			$normalized = str_replace('\\', '/', $name);
 
@@ -335,7 +375,6 @@ class upload
 			// entries from different folders apart. The name from the archive becomes the image name.
 			$extension = strtolower(pathinfo($base_name, PATHINFO_EXTENSION));
 			$disk_name = 'entry_' . $i . (preg_match('#^[a-z0-9]+$#', $extension) ? '.' . $extension : '');
-			$this->zip_entry_names[$disk_name] = $base_name;
 
 			$stream = $zip->getStream($name);
 			if ($stream === false)
@@ -345,6 +384,7 @@ class upload
 			$target = @fopen($tmp_dir . $disk_name, 'wb');
 			if ($target !== false)
 			{
+				$this->zip_entries[$disk_name] = array('name' => $base_name, 'position' => $this->position);
 				stream_copy_to_stream($stream, $target);
 				fclose($target);
 			}
@@ -359,29 +399,46 @@ class upload
 	 * Read a folder from the zip, "upload" the images and remove the rest.
 	 *
 	 * @param $current_dir
+	 * @return bool False when the extracted directory is unavailable.
 	 */
 	public function read_zip_folder($current_dir)
 	{
-		$handle = opendir($current_dir);
-		while ($file = readdir($handle))
+		// Both upload forms reserve slots in ZIP order, independent of directory iteration.
+		$files = $this->zip_entries ? array_keys($this->zip_entries) : @scandir($current_dir, SCANDIR_SORT_NONE);
+		if ($files === false || !is_dir($current_dir))
+		{
+			return false;
+		}
+		foreach ($files as $file)
 		{
 			if ($file == '.' || $file == '..')
 			{
 				continue;
 			}
-			if (is_dir($current_dir . $file))
+			if (empty($this->zip_entries) && is_dir($current_dir . $file))
 			{
-				$this->read_zip_folder($current_dir . $file . '/');
+				if (!$this->read_zip_folder($current_dir . $file . '/'))
+				{
+					return false;
+				}
 			}
 			else if (in_array(utf8_substr(strtolower($file), utf8_strrpos($file, '.') + 1), self::get_allowed_types(false, true)))
 			{
+				$this->position = $this->zip_entries[$file]['position'] ?? ++$this->next_position;
 				if (!$this->file_limit || ($this->uploaded_files < $this->file_limit))
 				{
+					$name = utf8_htmlspecialchars($this->zip_entries[$file]['name'] ?? $file);
+					$size = @filesize($current_dir . $file);
+					if ($size === false || !is_file($current_dir . $file))
+					{
+						// A lost entry must not prevent the remaining photos from being processed.
+						$this->zip_read_error($name);
+						continue;
+					}
 					$file_info = array(
 						'type'	=> $this->tools->mimetype_by_filename($file),
-						'size'	=> filesize($current_dir . $file),
-						// Escaped like the name of a file sent through the upload form.
-						'realname' => utf8_htmlspecialchars(isset($this->zip_entry_names[$file]) ? $this->zip_entry_names[$file] : $file),
+						'size'	=> $size,
+						'realname' => $name,
 					);
 					$this->file = $this->file_upload->handle_upload('files.types.local', $current_dir . $file, $file_info);
 					if ($this->file->error)
@@ -393,6 +450,7 @@ class upload
 					{
 						$this->uploaded_files++;
 						$this->images[] = (int) $image_id;
+						$this->image_positions[$image_id] = $this->position;
 					}
 					// A refused entry is not moved, so remove it here to let the folder go.
 					@unlink($current_dir . $file);
@@ -409,8 +467,8 @@ class upload
 				@unlink($current_dir . $file);
 			}
 		}
-		closedir($handle);
 		@rmdir($current_dir);
+		return true;
 	}
 
 	/**
@@ -423,12 +481,16 @@ class upload
 	 */
 	public function update_image($image_id, $needs_approval = false, $is_in_contest = false)
 	{
-		if ($this->file_limit && ($this->uploaded_files > $this->file_limit))
+		$this->file_count = (int) $this->array_id2row[$image_id];
+		// A publication error belongs to the entry that produced the draft.
+		$this->position = $this->image_positions[$image_id] ?? 0;
+		// If the quota shrank between steps, keep the whole batch for retry instead
+		// of publishing a subset. Only loaded_files counts drafts in the second request.
+		if (max($this->uploaded_files, $this->loaded_files) > $this->file_limit)
 		{
 			$this->new_error($this->language->lang('UPLOAD_ERROR', $this->image_data[$image_id]['image_name'], $this->language->lang('QUOTA_REACHED')));
 			return false;
 		}
-		$this->file_count = (int) $this->array_id2row[$image_id];
 
 		// Create message parser instance
 		if (!class_exists('parse_message'))
@@ -482,7 +544,13 @@ class upload
 		extract($this->phpbb_dispatcher->trigger_event('phpbbgallery.core.upload.update_image_before', compact($vars)));
 
 		// Rotate image
-		if (!$this->prepare_file_update($image_id))
+		$changed = $this->prepare_file_update($image_id);
+		if ($changed === null)
+		{
+			// A refused rotation must leave this upload pending, including its metadata.
+			return false;
+		}
+		if (!$changed)
 		{
 			/**
 			* Event upload image update
@@ -495,13 +563,30 @@ class upload
 			extract($this->phpbb_dispatcher->trigger_event('phpbbgallery.core.upload.update_image_nofilechange', compact($vars)));
 		}
 
-		$sql_ary = array_merge($sql_ary, $additional_sql_data);
-
-		$sql = 'UPDATE ' . $this->images_table. ' 
-			SET ' . $this->db->sql_build_array('UPDATE', $sql_ary) . '
-			WHERE image_id = ' . (int) $image_id;
-		$this->db->sql_query($sql);
-
+		$publish = function ($changes, &$error) use ($image_id, $image_data)
+		{
+			return $this->gallery_image->publish_upload($this->album_id, $image_id, $image_data['image_filename'], $changes, $error);
+		};
+		$recover = function ($restore) use ($image_id)
+		{
+			return $this->gallery_image->recover_upload($this->album_id, $image_id, $restore);
+		};
+		$size = $this->tools->save_image($this->db, $this->images_table, $image_id, $image_data['image_filename'],
+			array_merge($sql_ary, $additional_sql_data), $write_error, $changed, true, $publish, $recover);
+		if ($size === false)
+		{
+			$message = $this->language->lang($write_error, '', '');
+			if ($write_error === 'INVALID_IMAGE')
+			{
+				$message = $this->language->lang('UPLOAD_ERROR', $image_data['image_name'], $message);
+			}
+			$this->new_error($message);
+			return false;
+		}
+		if ($changed)
+		{
+			$this->image_data[$image_id]['filesize_upload'] = $size;
+		}
 		return true;
 	}
 
@@ -553,12 +638,15 @@ class upload
 		// Rotate the image
 		if ($this->gallery_config->get('allow_rotate') && $this->get_rotating())
 		{
-			$this->tools->rotate_image($this->get_rotating(), $this->gallery_config->get('allow_resize'));
-			if ($this->tools->rotated)
+			$rotation_error = $this->tools->rotate_image($this->get_rotating(), $this->gallery_config->get('allow_resize'));
+			if ($rotation_error)
 			{
-				$this->file->height = $this->tools->image_size['height'];
-				$this->file->width = $this->tools->image_size['width'];
+				$this->file->remove();
+				$this->new_error($this->image_size_error($rotation_error));
+				return false;
 			}
+			$this->file->height = $this->tools->image_size['height'];
+			$this->file->width = $this->tools->image_size['width'];
 		}
 
 		// Resize oversized images
@@ -567,16 +655,17 @@ class upload
 			if ($this->gallery_config->get('allow_resize'))
 			{
 				$this->tools->resize_image($this->gallery_config->get('max_width'), $this->gallery_config->get('max_height'));
-				if ($this->tools->resized)
+				if (!$this->tools->resized)
 				{
-					//$this->file->height = $this->tools->image_size['height'];
-					//$this->file->width = $this->tools->image_size['width'];
+					$this->file->remove();
+					$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->language->lang('INVALID_IMAGE')));
+					return false;
 				}
 			}
 			else
 			{
 				$this->file->remove();
-				$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->language->lang('UPLOAD_IMAGE_SIZE_TOO_BIG')));
+				$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->image_size_error('UPLOAD_IMAGE_SIZE_TOO_BIG')));
 				return false;
 			}
 		}
@@ -592,13 +681,10 @@ class upload
 
 		if ($rewritten)
 		{
-			$this->tools->write_image($this->file->get('destination_file'), $this->gallery_config->get('jpg_quality'), true);
-
-			clearstatcache(true, $this->file->get('destination_file'));
-			if (@filesize($this->file->get('destination_file')) > $this->gallery_config->get('max_filesize'))
+			if ($this->tools->replace_image($this->gallery_config->get('jpg_quality'), $this->gallery_config->get('max_filesize'), $write_error) === false)
 			{
 				$this->file->remove();
-				$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->language->lang('BAD_UPLOAD_FILE_SIZE')));
+				$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->language->lang($write_error)));
 				return false;
 			}
 		}
@@ -608,12 +694,22 @@ class upload
 		return $this->file_to_database($additional_sql_data);
 	}
 
+	private function image_size_error($error)
+	{
+		$message = $this->language->lang($error);
+		if ($error === 'UPLOAD_IMAGE_SIZE_TOO_BIG')
+		{
+			$message .= ' (' . $this->language->lang('MAX_DIMENSIONS') . ' ' . (int) $this->gallery_config->get('max_width') . ' × ' . (int) $this->gallery_config->get('max_height') . ')';
+		}
+		return $message;
+	}
+
 	/**
 	 * Prepare file on second upload step.
 	 * You can still rotate the image there.
 	 *
 	 * @param $image_id
-	 * @return mixed
+	 * @return bool|null True if rotated, false if unchanged, null if the requested change failed.
 	 */
 	public function prepare_file_update($image_id)
 	{
@@ -623,12 +719,11 @@ class upload
 		// Rotate the image
 		if ($this->gallery_config->get('allow_rotate') && $this->get_rotating())
 		{
-			$this->tools->rotate_image($this->get_rotating(),$this->gallery_config->get('allow_resize'));
-			if ($this->tools->rotated)
+			$rotation_error = $this->tools->rotate_image($this->get_rotating(), false);
+			if ($rotation_error)
 			{
-				$this->tools->write_image($this->tools->image_source, $this->gallery_config->get('jpg_quality'), true);
-				@unlink($this->gallery_url->path('thumbnail') . $this->image_data[$image_id]['image_filename']);
-				@unlink($this->gallery_url->path('medium') . $this->image_data[$image_id]['image_filename']);
+				$this->new_error($this->image_size_error($rotation_error));
+				return null;
 			}
 		}
 		return $this->tools->rotated;
@@ -638,10 +733,21 @@ class upload
 	 * Insert the file into the database
 	 *
 	 * @param $additional_sql_ary
-	 * @return int
+	 * @return int|false
 	 */
 	public function file_to_database($additional_sql_ary)
 	{
+		// The staged upload may have changed since validation or resizing.
+		$path = $this->file->get('destination_file');
+		clearstatcache(true, $path);
+		$size = @filesize($path);
+		if ($size === false || $size === 0 || !is_file($path))
+		{
+			$this->file->remove();
+			$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->language->lang('INVALID_IMAGE')));
+			return false;
+		}
+
 		// The upload name arrives escaped already.
 		$image_name = utf8_encode_ucr(utf8_substr($this->file->get('uploadname'), 0, utf8_strrpos($this->file->get('uploadname'), '.')));
 
@@ -649,7 +755,7 @@ class upload
 			'image_name'			=> $image_name,
 			'image_name_clean'		=> utf8_clean_string($image_name),
 			'image_filename' 		=> $this->file->get('realname'),
-			'filesize_upload'		=> $this->file->get('filesize'),
+			'filesize_upload'		=> $size,
 			'image_time'			=> time() + $this->file_count,
 
 			'image_user_id'			=> $this->user->data['user_id'],
@@ -700,7 +806,7 @@ class upload
 
 		if ($images)
 		{
-			$this->gallery_image->delete_images($images, $filenames, false);
+			$this->gallery_image->delete_orphans($images, $filenames);
 		}
 	}
 
@@ -746,7 +852,26 @@ class upload
 
 	public function new_error($error_msg)
 	{
+		$this->error_positions[] = $this->position;
 		$this->errors[] = $error_msg;
+	}
+
+	/** Merge ZIP results by entry, including failures discovered during publication. */
+	public function quick_results($photos)
+	{
+		$groups = array();
+		foreach ($this->errors as $index => $error)
+		{
+			$position = $this->zip_file ? $this->error_positions[$index] : 0;
+			$groups[$position][] = array('error' => $error);
+		}
+		foreach ($photos as $id => $photo)
+		{
+			$position = $this->zip_file ? $this->image_positions[$id] : 0;
+			$groups[$position][] = $photo;
+		}
+		ksort($groups, SORT_NUMERIC);
+		return $groups ? array_merge(...array_values($groups)) : array();
 	}
 
 	public function set_file_limit($num_files)
@@ -805,10 +930,6 @@ class upload
 			// If the template is still outdated, you'd get an error here...
 			return 0;
 		}
-		if (($this->file_rotating[$this->file_count] % 90) != 0)
-		{
-			return 0;
-		}
 		return $this->file_rotating[$this->file_count];
 	}
 
@@ -829,6 +950,10 @@ class upload
 
 	public function get_images($uploaded_ids)
 	{
+		// AJAX uploads can reload the same photos in a single request.
+		$this->images = $this->image_data = $this->array_id2row = array();
+		$this->loaded_files = 0;
+
 		$image_ids = $filenames = array();
 		foreach ($uploaded_ids as $row => $check)
 		{

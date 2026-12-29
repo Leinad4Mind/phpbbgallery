@@ -97,5 +97,4 @@ $lang = array_merge($lang, [
 	'VIEWEXIFS_DEFAULT'			=> 'View Exif-Data by default',
 
 	'GALLERY_CORE_NOT_FOUND'		=> 'phpBB Gallery Core extension must be installed and enabled first.',
-	'EXTENSION_ENABLE_SUCCESS'		=> 'The extension has been enabled successfully.',
 ]);

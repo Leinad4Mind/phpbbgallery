@@ -128,6 +128,7 @@ $lang = array_merge($lang, array(
 
 	'FULL_EDITOR_GALLERY'					=> 'Редактировать',
 
+	'GALLERY_DELETE_FILES_REMAIN' => 'Изображения удалены из галереи, но некоторые файлы не удалось удалить с диска. Обратитесь к администратору.',
 	'GALLERY_IMAGE'					=> 'Фото',
 	'GALLERY_IMAGES'				=> 'Фотографии',
 	'GALLERY_TOOLS'				=> 'Инструменты галереи',
@@ -225,6 +226,9 @@ $lang = array_merge($lang, array(
 	'REPORT_IMAGE'					=> 'Обжаловать фото',
 	'RETURN_ALBUM'					=> '%sВернуться в альбом%s',
 	'ROTATE_IMAGE'					=> 'Повернуть фото',
+	'ROTATE_IMAGE_ANGLE' => 'Недопустимый угол поворота. Выберите 90°, 180° или 270°.',
+	'ROTATE_IMAGE_FUNCTION' => 'Поворот изображения недоступен. Повторите попытку без поворота.',
+	'ROTATE_IMAGE_MOVE_SEPARATELY' => 'Поверните изображение и переместите его в личный альбом за два отдельных шага.',
 	'ROTATE_LEFT'					=> '270°',
 	'ROTATE_NONE'					=> 'нет',
 	'ROTATE_RIGHT'					=> '90°',

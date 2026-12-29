@@ -165,7 +165,7 @@ class report
 		$sql = 'UPDATE ' . $this->reports_table . '
 			SET report_album_id = ' . (int) $move_to . '
 			WHERE ' . $this->db->sql_in_set('report_image_id', $image_ids);
-		$this->db->sql_query($sql);
+		return $this->db->sql_query($sql) !== false;
 	}
 
 	/**

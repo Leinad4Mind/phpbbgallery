@@ -4,6 +4,7 @@
 	"use strict"
 	$(function () {
 		var fileNumber = 0;
+		var noImages = '{LA_NO_IMAGES_FOUND}';
 		$('#covverall').fileupload({
 			replaceFileInput: false,
 			url: "{S_ALBUM_ACTION}",
@@ -55,7 +56,10 @@
 					row.find('.size').text(o.formatFileSize(file.size));
 					if (file.error) {
 						row.find('.name').text(file.name);
-						row.find('.error').html(file.error);
+						// Decode phpBB formatting off the page and display only the resulting text.
+						var notice = document.createElement('template');
+						notice.innerHTML = String(file.error).replace(/<br\s*\/?>/gi, ' ');
+						row.find('.error').text(notice.content.textContent.trim() || noImages);
 					} else {
 						row.find('.name').append($('<a></a>').text(file.name));
 						if (file.thumbnail) {
@@ -78,15 +82,15 @@
 			}
 		});
 		$('#covverall').bind('fileuploadadd', function (e, data) {
-			//var build = '<div>Uploading ' + data.files[0].name + '</div>';
 			var build = '<div class="uploadImage">' +
 							'<div class="preview"><img src="#"></div>' +
 							'<div class="info">' +
-								'<label>{L_IMAGE_NAME}{L_COLON}</label> <span class="name">'+data.files[0].name+'</span>' +
+								'<label>{L_IMAGE_NAME}{L_COLON}</label> <span class="name"></span>' +
 							'</div>' +
 							'</div>';
 			data.context = $(build).appendTo('#outputTarget .inner .containuploads');
-            data.submit();
+			data.context.find('.name').text(data.files[0].name);
+			data.submit();
 			fileNumber++;
 		});
 		$('#covverall').bind('fileuploadstart', function (e, data) {
@@ -94,7 +98,20 @@
 			$('#outputTarget').removeClass('hidden');
 		});
 		$('#covverall').bind('fileuploaddone', function (e, data) {
-			//console.log(data);
+			// A quota notice uses phpBB's MESSAGE_TEXT instead of a list of files.
+			if (data.result && typeof data.result === 'object' && (!Array.isArray(data.result.files) || !data.result.files.length)) {
+				var message = typeof data.result.MESSAGE_TEXT === 'string' ? data.result.MESSAGE_TEXT : '';
+				data.result.files = [{error: message || noImages}];
+			}
+			// A ZIP has one upload row but can return several photos and errors.
+			// The upload widget replaces one context element per result, in order.
+			var files = data.result && data.result.files;
+			if (data.context && data.context.length && Array.isArray(files) && files.length > data.context.length) {
+				var extra = $.map(files.slice(data.context.length), function () {
+					return document.createElement('div');
+				});
+				data.context = data.context.add($(extra).insertAfter(data.context.last()));
+			}
 		});
 		$('#covverall').bind('fileuploadfail', function (e, data) {
 			console.log('Fail!');

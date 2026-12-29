@@ -98,5 +98,4 @@ $lang = array_merge($lang, [
 	'VIEWEXIFS_DEFAULT'			=> 'Просмотр EXIF-Данных по умолчанию',
 
 	'GALLERY_CORE_NOT_FOUND'		=> 'Сначала необходимо установить и включить расширение phpBB Gallery Core.',
-	'EXTENSION_ENABLE_SUCCESS'		=> 'Расширение успешно включено.',
 ]);

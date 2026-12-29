@@ -3,7 +3,7 @@ name: Tests
 env:
     EXTNAME: phpbbgallery   # Your extension vendor/package name
     EXTSNIFF: phpbbgallery/core
-    GITREPO: satanasov/phpbbgallery   # Your extension vendor/package name
+    GITREPO: ${{ github.repository }}
     SNIFF: 1             # Run code sniffer on your code? 1 or 0
     IMAGE_ICC: 1         # Run icc profile sniffer on your images? 1 or 0
     EPV: 1               # Run EPV (Extension Pre Validator) on your code? 1 or 0
@@ -21,6 +21,95 @@ on:
             - develop
 
 jobs:
+    import-checkpoint:
+        name: Windows import checkpoint (PHP ${{ matrix.php }})
+        runs-on: windows-2022
+        timeout-minutes: 12
+        permissions:
+            contents: read
+        strategy:
+            fail-fast: false
+            matrix:
+                php: ['7.2', '7.3', '8.3', '8.4']
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
+            - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+              with:
+                  php-version: ${{ matrix.php }}
+                  extensions: pdo_sqlite, gd
+                  coverage: none
+            - name: Check locking, commit and replay on Windows
+              run: php .github/gallery-tests/import_checkpoint.php
+            - name: Check Cleanup read and removal permissions on NTFS
+              shell: pwsh
+              run: ./.github/gallery-tests/cleanup_permissions.ps1
+            - name: Verify rotation paths and failed replacements
+              run: php .github/gallery-tests/rotation_checkpoint.php
+
+    gallery-regressions:
+        name: Gallery integration tests (phpBB 3.3.19)
+        runs-on: ubuntu-latest
+        timeout-minutes: 40
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  persist-credentials: false
+            - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  repository: phpbb/phpbb
+                  ref: 10356c2c3be3804402c7616e18bb53d54c02f143
+                  path: .phpbb
+                  persist-credentials: false
+            - name: Verify the distribution ZIP and the EXIF template
+              run: |
+                  git archive --format=zip --output="$RUNNER_TEMP/gallery.zip" HEAD
+                  # Check all spellings even when this commit has no backup files.
+                  for suffix in {b,B}{k,K}{p,P}; do
+                      path="exif/styles/prosilver/template/event/photo.html.$suffix"
+                      test "$(git check-attr --cached export-ignore -- "$path")" = "$path: export-ignore: set"
+                  done
+                  python3 - "$RUNNER_TEMP/gallery.zip" <<'PY'
+                  from pathlib import Path
+                  import sys
+                  from zipfile import ZipFile
+
+                  template = 'exif/styles/prosilver/template/event/gallery_viewimage_details.html'
+                  with ZipFile(sys.argv[1]) as archive:
+                      if archive.testzip() is not None:
+                          sys.exit('Corrupted Gallery archive')
+                      if any(name.lower().endswith('.bkp') for name in archive.namelist()):
+                          sys.exit('Backup file in the distribution ZIP')
+                      for name in [template, 'core/composer.json', 'acpimport/composer.json',
+                                   'acpcleanup/composer.json', 'exif/composer.json']:
+                          content = archive.read(name)
+                          if not content or content != Path(name).read_bytes():
+                              sys.exit('Missing or changed distribution file: ' + name)
+                  PY
+            - name: Check ZIP results in the quick upload widget
+              run: |
+                  npm install --prefix "$RUNNER_TEMP/quick-client" --ignore-scripts --no-audit --no-fund playwright-core@1.62.1
+                  NODE_PATH="$RUNNER_TEMP/quick-client/node_modules" CHROME_BIN="$(command -v google-chrome)" \
+                      node .github/gallery-tests/quick_upload_client.cjs .phpbb
+            - name: Build the disposable forum
+              run: |
+                  context="$RUNNER_TEMP/board"
+                  mkdir -p "$context/phpbb" "$context/gallery"
+                  git -C .phpbb checkout-index --all --prefix="$context/phpbb/"
+                  git checkout-index --all --prefix="$context/gallery/"
+                  cp -R .github/gallery-tests/{Dockerfile,suite} "$context/"
+                  (cd "$context/phpbb" && bash "$GITHUB_WORKSPACE/.github/gallery-tests/dependencies.sh")
+                  docker build --tag gallery-regression "$context"
+            - name: Exercise the gallery on isolated SQLite boards
+              run: |
+                  docker run --rm --network none --read-only --cap-drop ALL -e GALLERY_REQUIRE_PERMISSIONS=1 \
+                      --security-opt=no-new-privileges --pids-limit 96 --memory=3g \
+                      --tmpfs /tmp:rw,size=1800m,mode=1777 \
+                      gallery-regression
+
     # START Basic Checks Job (EPV, code sniffer, images check, etc.)
     basic-checks:
         runs-on: ubuntu-latest
@@ -63,7 +152,8 @@ jobs:
 
             - name: Setup EPV
               if: ${{ env.EPV != 0 }}
-              run: composer require phpbb/epv:dev-master --dev --no-interaction --ignore-platform-reqs
+              # Use the same EPV revision as the checked package and its summary parser.
+              run: composer require phpbb/epv:dev-master#8ecb57b61a23a7925b0adbf7b53016e4efee4a24 --dev --no-interaction --ignore-platform-reqs
               working-directory: ./phpBB3/phpBB
 
             - name: Run code sniffer Core
@@ -104,25 +194,11 @@ jobs:
               run: rm phpBB/ext/$EXTNAME/travis/*; .github/ext-check-executable-files.sh ./ $EXTNAME
               working-directory: ./phpBB3
 
-            - name: Run EPV on Core
+            - name: Validate all four extension packages with EPV
               if: ${{ env.EPV != 0 }}
-              run: phpBB/vendor/bin/EPV.php run --dir="phpBB/ext/phpbbgallery/core/"
               working-directory: ./phpBB3
-
-            - name: Run EPV on ACP EXIF
-              if: ${{ env.EPV != 0 }}
-              run: phpBB/vendor/bin/EPV.php run --dir="phpBB/ext/phpbbgallery/exif/"
-              working-directory: ./phpBB3
-
-            - name: Run EPV on ACP Cleanup
-              if: ${{ env.EPV != 0 }}
-              run: phpBB/vendor/bin/EPV.php run --dir="phpBB/ext/phpbbgallery/acpcleanup/"
-              working-directory: ./phpBB3
-
-            - name: Run EPV on ACP Import
-              if: ${{ env.EPV != 0 }}
-              run: phpBB/vendor/bin/EPV.php run --dir="phpBB/ext/phpbbgallery/acpimport/"
-              working-directory: ./phpBB3
+              shell: bash
+              run: bash phpBB/ext/phpbbgallery/.github/gallery-tests/validate_epv.sh
     # END Basic Checks Job
 
     # START MySQL and MariaDB Job
@@ -256,7 +332,7 @@ jobs:
               env:
                   DB: ${{steps.database-type.outputs.db}}
                   COVERAGE: ${{ matrix.php == '7.3' && '--coverage-clover clover.xml' || '' }}
-              run: phpBB/vendor/bin/phpunit --configuration phpBB/ext/$EXTNAME/.github/phpunit-$DB-github.xml --bootstrap ./tests/bootstrap.php --exclude functional,functional1 $COVERAGE
+              run: phpBB/vendor/bin/phpunit --configuration phpBB/ext/$EXTNAME/.github/phpunit-$DB-github.xml --bootstrap ./tests/bootstrap.php --exclude-group functional,functional1 $COVERAGE
               working-directory: ./phpBB3
 
             - name: Send code coverage to Scrutinizer
@@ -274,6 +350,10 @@ jobs:
     # START PostgreSQL Job
     postgres-tests:
         runs-on: ubuntu-latest
+        # Both the version probe and phpBB's setup-database.sh use libpq.
+        env:
+            PGHOST: 127.0.0.1
+            PGPASSWORD: postgres
         strategy:
             matrix:
                 include:
@@ -302,7 +382,7 @@ jobs:
 
         services:
             postgres:
-                image: ${{ matrix.db != 'postgres:9.5' && matrix.db != 'postgres:9.6' && matrix.db != 'postgres:10' && matrix.db != 'postgres:11' && matrix.db != 'postgres:12' && matrix.db != 'postgres:13' && 'postgres:10' || matrix.db }}
+                image: ${{ matrix.db }}
                 env:
                     POSTGRES_HOST: localhost
                     POSTGRES_USER: postgres
@@ -310,7 +390,6 @@ jobs:
                 ports:
                     - 5432:5432
                 options: >-
-                    -v /var/run/postgresql:/var/run/postgresql
                     --health-cmd pg_isready
                     --health-interval 10s
                     --health-timeout 5s
@@ -326,6 +405,19 @@ jobs:
                     - 6379:6379
 
         steps:
+            - name: Verify the PostgreSQL server version
+              env:
+                  IMAGE: ${{ matrix.db }}
+              run: |
+                  if ! command -v psql >/dev/null; then
+                      sudo apt-get update
+                      sudo apt-get install -y postgresql-client
+                  fi
+                  actual=$(psql -X -v ON_ERROR_STOP=1 -h "$PGHOST" -U postgres -Atc 'SHOW server_version')
+                  expected=${IMAGE#*:}
+                  echo "Requested PostgreSQL $expected, connected to $actual"
+                  [[ "$actual" == "$expected".* || "$actual" == "$expected" ]]
+
             - name: Checkout phpBB
               uses: actions/checkout@v5
               with:
@@ -348,7 +440,7 @@ jobs:
               uses: shivammathur/setup-php@v2
               with:
                   php-version: ${{ matrix.php }}
-                  extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, mysqli, sqlite, pdo_sqlite, intl, gd, exif, iconv, sqlsrv, pdo_sqlsrv, ldap
+                  extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, pgsql, pdo_pgsql, sqlite, pdo_sqlite, intl, gd, exif, iconv, ldap
                   coverage: none
 
             - name: Setup environment for phpBB
@@ -373,7 +465,7 @@ jobs:
             - name: Run unit tests
               env:
                   DB: ${{steps.database-type.outputs.db}}
-              run: phpBB/vendor/bin/phpunit --configuration phpBB/ext/$EXTNAME/.github/phpunit-$DB-github.xml --bootstrap ./tests/bootstrap.php --exclude functional,functional1
+              run: phpBB/vendor/bin/phpunit --configuration phpBB/ext/$EXTNAME/.github/phpunit-$DB-github.xml --bootstrap ./tests/bootstrap.php --exclude-group functional,functional1
               working-directory: ./phpBB3
     # END PostgreSQL Job
 
@@ -471,6 +563,6 @@ jobs:
             - name: Run unit tests
               env:
                   DB: ${{steps.database-type.outputs.db}}
-              run: phpBB/vendor/bin/phpunit --configuration phpBB/ext/$EXTNAME/.github/phpunit-$DB-github.xml --bootstrap ./tests/bootstrap.php --exclude functional,functional1
+              run: phpBB/vendor/bin/phpunit --configuration phpBB/ext/$EXTNAME/.github/phpunit-$DB-github.xml --bootstrap ./tests/bootstrap.php --exclude-group functional,functional1
               working-directory: ./phpBB3
     # END Other Tests Job

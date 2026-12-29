@@ -38,21 +38,6 @@ class contest
 	 */
 	private $contest_table;
 
-	/**
-	 * I will have to see where is contest used except here and make it work
-	 * but for the time being - redefine contest constants here as private
-	 */
-	/**
-	 * Variables regarding the image contest relation
-	 */
-	private $NO_CONTEST = 0;
-
-	/**
-	 * The image is element of an open contest. Only moderators can see the user_name of the user.
-	 */
-	private $IN_CONTEST = 1;
-
-
 	const NUM_IMAGES = 3;
 
 	/**
@@ -134,103 +119,89 @@ class contest
 
 	public function end($album_id, $contest_id, $end_time)
 	{
-		$sql = 'UPDATE ' . $this->images_table . '
-			SET image_contest = ' . $this->NO_CONTEST . '
-			WHERE image_album_id = ' . (int) $album_id;
-		$this->db->sql_query($sql);
+		$this->update_results($album_id, $contest_id, $end_time);
+		$this->resync_ended_count();
+	}
 
-		$sql = 'SELECT image_id
-			FROM ' . $this->images_table . '
-			WHERE image_album_id = ' . (int) $album_id . '
-			ORDER BY ' .$this->get_tabulation();
-		$result = $this->db->sql_query_limit($sql, self::NUM_IMAGES);
-		$first = $this->db->sql_fetchfield('image_id');
-		$second = $this->db->sql_fetchfield('image_id');
-		$third = $this->db->sql_fetchfield('image_id');
+	/** Recount after closing, reopening or removing a contest. */
+	public function resync_ended_count()
+	{
+		$sql = 'SELECT COUNT(*) AS ended
+			FROM ' . $this->contest_table . '
+			WHERE contest_marked = ' . (int) block::NO_CONTEST;
+		$result = $this->db->sql_query($sql);
+		$count = (int) $this->db->sql_fetchfield('ended');
 		$this->db->sql_freeresult($result);
-
-		$sql = 'UPDATE ' . $this->contest_table . '
-			SET contest_marked = ' . $this->NO_CONTEST . ",
-				contest_first = " . (int) $first . ",
-				contest_second = " . (int) $second . ",
-				contest_third = " . (int) $third . "
-			WHERE contest_id = " . (int) $contest_id;
-		$this->db->sql_query($sql);
-
-		$sql = 'UPDATE ' . $this->images_table . '
-			SET image_contest_end = ' . (int) $end_time . ',
-				image_contest_rank = 1
-			WHERE image_id = ' . (int) $first;
-		$this->db->sql_query($sql);
-
-		$sql = 'UPDATE ' . $this->images_table . '
-			SET image_contest_end = ' . (int) $end_time . ',
-				image_contest_rank = 2
-			WHERE image_id = ' . (int) $second;
-		$this->db->sql_query($sql);
-
-		$sql = 'UPDATE ' . $this->images_table . '
-			SET image_contest_end = ' . (int) $end_time . ',
-				image_contest_rank = 3
-			WHERE image_id = ' . (int) $third;
-		$this->db->sql_query($sql);
-
-		$this->gallery_config->inc('contests_ended', 1);
+		$this->gallery_config->set('contests_ended', $count);
 	}
 
 	public function resync_albums($album_ids)
 	{
-		if (is_array($album_ids))
+		foreach (array_unique(array_map('intval', (array) $album_ids)) as $album_id)
 		{
-			$album_ids = array_map('intval', $album_ids);
-			foreach ($album_ids as $album_id)
-			{
-				$this->resync($album_id);
-			}
-		}
-		else
-		{
-			$this->resync((int) $album_ids);
+			$this->resync($album_id);
 		}
 	}
 
 	public function resync($album_id)
 	{
+		$contest = $this->get_contest($album_id, 'album', false);
+		if (!$contest)
+		{
+			return;
+		}
+
+		$end_time = $contest['contest_marked'] ? null : $contest['contest_start'] + $contest['contest_end'];
+		$this->update_results($album_id, $contest['contest_id'], $end_time);
+	}
+
+	/**
+	 * Reset obsolete places before awarding new ones. Entries in an active
+	 * contest (no end time supplied) stay anonymous and have no podium.
+	 */
+	private function update_results($album_id, $contest_id, $end_time)
+	{
+		$marked = ($end_time === null) ? block::IN_CONTEST : block::NO_CONTEST;
 		$sql = 'UPDATE ' . $this->images_table . '
-			SET image_contest = ' . $this->NO_CONTEST . '
+			SET image_contest = ' . (int) $marked . ',
+				image_contest_rank = 0,
+				image_contest_end = 0
 			WHERE image_album_id = ' . (int) $album_id;
 		$this->db->sql_query($sql);
 
-		$sql = 'SELECT image_id
-			FROM ' . $this->images_table . '
-			WHERE image_album_id = ' . (int) $album_id . '
-			ORDER BY ' . $this->get_tabulation();
-		$result = $this->db->sql_query_limit($sql, self::NUM_IMAGES);
-		$first = $this->db->sql_fetchfield('image_id');
-		$second = $this->db->sql_fetchfield('image_id');
-		$third = $this->db->sql_fetchfield('image_id');
-		$this->db->sql_freeresult($result);
+		$winners = array();
+		if (!$marked)
+		{
+			$sql = 'SELECT image_id
+				FROM ' . $this->images_table . '
+				WHERE image_album_id = ' . (int) $album_id . '
+					AND image_status = ' . (int) block::STATUS_APPROVED . '
+				ORDER BY ' . $this->get_tabulation();
+			$result = $this->db->sql_query_limit($sql, self::NUM_IMAGES);
+			while ($row = $this->db->sql_fetchrow($result))
+			{
+				$winners[] = (int) $row['image_id'];
+			}
+			$this->db->sql_freeresult($result);
+		}
 
 		$sql = 'UPDATE ' . $this->contest_table . '
-			SET contest_first = ' . (int) $first .',
-				contest_second = ' . (int) $second .',
-				contest_third = ' . (int) $third .'
-			WHERE contest_album_id = ' . (int) $album_id;
+			SET ' . $this->db->sql_build_array('UPDATE', array(
+				'contest_marked'	=> $marked,
+				'contest_first'		=> $winners[0] ?? 0,
+				'contest_second'	=> $winners[1] ?? 0,
+				'contest_third'		=> $winners[2] ?? 0,
+			)) . '
+			WHERE contest_id = ' . (int) $contest_id;
 		$this->db->sql_query($sql);
 
-		$sql = 'UPDATE ' . $this->images_table . '
-			SET image_contest_rank = 1
-			WHERE image_id = ' . (int) $first;
-		$this->db->sql_query($sql);
-
-		$sql = 'UPDATE ' . $this->images_table . '
-			SET image_contest_rank = 2
-			WHERE image_id = ' . (int) $second;
-		$this->db->sql_query($sql);
-
-		$sql = 'UPDATE ' . $this->images_table . '
-			SET image_contest_rank = 3
-			WHERE image_id = ' . (int) $third;
-		$this->db->sql_query($sql);
+		foreach ($winners as $index => $image_id)
+		{
+			$sql = 'UPDATE ' . $this->images_table . '
+				SET image_contest_end = ' . (int) $end_time . ',
+					image_contest_rank = ' . ($index + 1) . '
+				WHERE image_id = ' . (int) $image_id;
+			$this->db->sql_query($sql);
+		}
 	}
 }

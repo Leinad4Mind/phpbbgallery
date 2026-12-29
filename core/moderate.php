@@ -402,21 +402,30 @@ class moderate
 		));
 	}
 
-	public function delete_images($images, $files, $album_id)
+	/** Return the actual removals by ID for moderation logs and confirmation messages. */
+	public function delete_images($images, $files, $album_id, &$removed = null, $pending_only = false, &$error = null)
 	{
+		$removed = array();
 		$images = $this->image->get_image_ids_by_album($images, $album_id);
 		if (empty($images))
 		{
-			return;
+			return true;
 		}
 		$files = array_intersect_key($files, array_flip($images));
 
-		// We are going to do some cleanup
-		$this->gallery_rating->loader(0);
-		$this->gallery_rating->delete_ratings($images);
-		$this->comment->delete_images($images);
-		$this->gallery_notification->delete_images($images);
-		$this->report->delete_images($images);
-		$this->image->delete_images($images, $files);
+		return $this->image->delete_moderated_images($images, $files, $album_id, function ($deleted)
+		{
+			$this->gallery_rating->loader(0);
+			$this->gallery_rating->delete_ratings($deleted);
+			foreach (array($this->comment, $this->gallery_notification, $this->report) as $service)
+			{
+				// phpBB rolls back a failed query even in return-on-error mode.
+				if (!$this->db->get_transaction())
+				{
+					return;
+				}
+				$service->delete_images($deleted);
+			}
+		}, $removed, $pending_only, $error);
 	}
 }

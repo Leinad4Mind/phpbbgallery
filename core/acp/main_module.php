@@ -130,7 +130,7 @@ class main_module
 					'U_CORE_DIR_STATE_ERROR'	=> 1,
 				));
 			}
-			if (!file_exists($phpbbgallery_core_file_medium))
+			if (!file_exists($phpbbgallery_core_file_medium) && !$this->has_stored_sizes($images_table, 'filesize_medium'))
 			{
 				mkdir($phpbbgallery_core_file_medium, 0755, true);
 				$template->assign_vars(array(
@@ -152,7 +152,7 @@ class main_module
 					'U_MEDIUM_DIR_STATE_ERROR'	=> 1,
 				));
 			}
-			if (!file_exists($phpbbgallery_core_file_mini))
+			if (!file_exists($phpbbgallery_core_file_mini) && !$this->has_stored_sizes($images_table, 'filesize_cache'))
 			{
 				mkdir($phpbbgallery_core_file_mini, 0755, true);
 				$template->assign_vars(array(
@@ -174,7 +174,7 @@ class main_module
 					'U_MINI_DIR_STATE_ERROR'	=> 1,
 				));
 			}
-			if (!file_exists($phpbbgallery_core_file_source))
+			if (!file_exists($phpbbgallery_core_file_source) && !$this->has_stored_sizes($images_table, 'filesize_upload'))
 			{
 				mkdir($phpbbgallery_core_file_source, 0755, true);
 				$template->assign_vars(array(
@@ -197,7 +197,11 @@ class main_module
 				));
 			}
 		}
-		if (!confirm_box(true))
+		$after = $request->variable('after', 0);
+		$end = $request->variable('end', 0);
+		$resume_stats = $action === 'stats' && $after > 0 && $after < $end &&
+			check_link_hash($request->variable('hash', ''), 'gallery_stats_' . $after . '_' . $end);
+		if (!$resume_stats && !confirm_box(true))
 		{
 			$confirm = false;
 			$album_id = 0;
@@ -346,43 +350,18 @@ class main_module
 						GROUP BY album_user_id, album_id';
 					$result = $db->sql_query($sql);
 
-					$number_of_personals = 0;
 					while ($row = $db->sql_fetchrow($result))
 					{
 						$image_user = $phpbb_gallery_user->set_user_id($row['album_user_id'], false);
 						$phpbb_gallery_user->update_data(array(
 							'personal_album_id'		=> $row['album_id'],
 						));
-						$number_of_personals++;
 					}
 					$db->sql_freeresult($result);
-					$phpbb_ext_gallery_config->set('num_pegas', $number_of_personals);
-
-					// Update the config for the statistic on the index
-					$sql_array = array(
-						'SELECT'		=> 'a.album_id, u.user_id, u.username, u.user_colour',
-						'FROM'			=> array($albums_table => 'a'),
-
-						'LEFT_JOIN'		=> array(
-							array(
-								'FROM'		=> array(USERS_TABLE => 'u'),
-								'ON'		=> 'u.user_id = a.album_user_id',
-							),
-						),
-
-						'WHERE'			=> 'a.album_user_id <> ' . (int) \phpbbgallery\core\block::PUBLIC_ALBUM . ' AND a.parent_id = 0',
-						'ORDER_BY'		=> 'a.album_id DESC',
-					);
-					$sql = $db->sql_build_query('SELECT', $sql_array);
-
-					$result = $db->sql_query_limit($sql, 1);
-					$newest_pgallery = $db->sql_fetchrow($result);
-					$db->sql_freeresult($result);
-
-					$phpbb_ext_gallery_config->set('newest_pega_user_id', $newest_pgallery['user_id']);
-					$phpbb_ext_gallery_config->set('newest_pega_username', $newest_pgallery['username']);
-					$phpbb_ext_gallery_config->set('newest_pega_user_colour', $newest_pgallery['user_colour']);
-					$phpbb_ext_gallery_config->set('newest_pega_album_id', $newest_pgallery['album_id']);
+					if (!$phpbb_ext_gallery_core_album->resync_personals())
+					{
+						trigger_error($this->language->lang('SQL_ERROR_OCCURRED', '', '') . adm_back_link($this->u_action), E_USER_WARNING);
+					}
 
 					trigger_error($this->language->lang('RESYNCED_PERSONALS') . adm_back_link($this->u_action));
 				break;
@@ -393,24 +372,23 @@ class main_module
 						trigger_error($this->language->lang('NO_AUTH_OPERATION') . adm_back_link($this->u_action), E_USER_WARNING);
 					}
 
-					// Hopefully this won't take to long! >> I think we must make it batchwise
-					$sql = 'SELECT image_id, image_filename
-						FROM ' . $images_table . '
-						WHERE filesize_upload = 0';
-					$result = $db->sql_query($sql);
-					while ($row = $db->sql_fetchrow($result))
+					if (!$resume_stats)
 					{
-						$sql_ary = array(
-							'filesize_upload'		=> @filesize($gallery_url->path('upload') . $row['image_filename']),
-							'filesize_medium'		=> @filesize($gallery_url->path('medium') . $row['image_filename']),
-							'filesize_cache'		=> @filesize($gallery_url->path('thumbnail') . $row['image_filename']),
-						);
-						$sql = 'UPDATE ' . $images_table . '
-							SET ' . $db->sql_build_array('UPDATE', $sql_ary) . '
-							WHERE ' . $db->sql_in_set('image_id', $row['image_id']);
-						$db->sql_query($sql);
+						$after = 0;
+						$result = $db->sql_query('SELECT MAX(image_id) AS last_id FROM ' . $images_table);
+						$end = (int) $db->sql_fetchfield('last_id');
+						$db->sql_freeresult($result);
 					}
-					$db->sql_freeresult($result);
+
+					$after = $this->resync_sizes($images_table, $after, $end);
+					if ($after < $end)
+					{
+						$url = $this->u_action . '&amp;action=stats&amp;after=' . $after . '&amp;end=' . $end .
+							'&amp;hash=' . generate_link_hash('gallery_stats_' . $after . '_' . $end);
+						$url = meta_refresh(0, $url);
+						trigger_error($this->language->lang('SYNC_IN_PROGRESS_EXPLAIN', $after, $end) .
+							' <a href="' . $url . '">' . $this->language->lang('CONTINUE') . '</a>');
+					}
 
 					redirect($this->u_action);
 				break;
@@ -594,5 +572,73 @@ class main_module
 			'S_FOUNDER'				=> ($user->data['user_type'] == USER_FOUNDER) ? true : false,
 			'U_ACTION'				=> $this->u_action,
 		));
+	}
+
+	/** Do not replace a potentially offline photo directory with an empty one. */
+	private function has_stored_sizes($images_table, $column)
+	{
+		global $db;
+
+		$result = $db->sql_query_limit('SELECT image_id FROM ' . $images_table . ' WHERE ' . $column . ' > 0', 1);
+		$has_files = (bool) $db->sql_fetchrow($result);
+		$db->sql_freeresult($result);
+		return $has_files;
+	}
+
+	/**
+	 * Repair even non-zero pre-resize sizes. Limit each request to one batch and
+	 * resume by ID so deletions during the scan cannot shift the next page.
+	 */
+	private function resync_sizes($images_table, $after, $end)
+	{
+		global $db, $gallery_url;
+
+		$sql = 'SELECT image_id, image_filename, filesize_upload, filesize_medium, filesize_cache
+			FROM ' . $images_table . '
+			WHERE image_id > ' . (int) $after . ' AND image_id <= ' . (int) $end . '
+			ORDER BY image_id ASC';
+		// Read one extra ID to distinguish a full last page from an unfinished scan
+		// even when the previous highest ID has been deleted.
+		$limit = 250;
+		$result = $db->sql_query_limit($sql, $limit + 1);
+		$rows = $db->sql_fetchrowset($result);
+		$db->sql_freeresult($result);
+
+		$locations = array('filesize_upload' => 'upload', 'filesize_medium' => 'medium', 'filesize_cache' => 'thumbnail');
+		foreach ($rows as $index => $row)
+		{
+			if ($index && ($index === $limit || !still_on_time()))
+			{
+				return $after;
+			}
+			$after = (int) $row['image_id'];
+			$changes = array();
+			foreach ($locations as $column => $location)
+			{
+				$path = $gallery_url->path($location) . $row['image_filename'];
+				$bytes = @filesize($path);
+				if ($bytes === false && !file_exists($path))
+				{
+					$directory = dirname($path);
+					if (is_dir($directory) && is_readable($directory) && (DIRECTORY_SEPARATOR === '\\' || is_executable($directory)))
+					{
+						$bytes = 0;
+					}
+				}
+				if ($bytes !== false && $bytes !== (int) $row[$column])
+				{
+					$changes[$column] = $bytes;
+				}
+			}
+			if ($changes)
+			{
+				$sql = 'UPDATE ' . $images_table . '
+					SET ' . $db->sql_build_array('UPDATE', $changes) . '
+					WHERE image_id = ' . (int) $after;
+				$db->sql_query($sql);
+			}
+		}
+
+		return $end;
 	}
 }

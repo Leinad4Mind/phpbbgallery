@@ -130,6 +130,11 @@ class user
 	 */
 	public function set_user_id($user_id, $load = true)
 	{
+		// A member without a gallery record must never inherit the previous album or settings.
+		if ($this->user_id !== (int) $user_id)
+		{
+			$this->destroy();
+		}
 		$this->user_id = (int) $user_id;
 		if ($load)
 		{
@@ -248,19 +253,31 @@ class user
 	 */
 	public function update_images($num)
 	{
+		// Deleting a photo must not create Gallery settings for its author.
+		if ($num < 0)
+		{
+			$this->force_load();
+		}
+		$transaction = $this->db->get_transaction();
 		$suc = false;
 		if ($this->entry_exists || is_null($this->entry_exists))
 		{
 			$suc = $this->update_image_count($num);
+			// A DBAL error ends the transaction. Never retry a failed increment
+			// as an absolute assignment outside that transaction.
+			if ($transaction && !$this->db->get_transaction())
+			{
+				return false;
+			}
 			if ($suc === false)
 			{
 				$suc = $this->update(array('user_images' => max(0, $num)));
 			}
 		}
 
-		if ($suc === false)
+		if ($suc === false && $num > 0 && (!$transaction || $this->db->get_transaction()))
 		{
-			$suc = $this->insert(array('user_images' => max(0, $num)));
+			$suc = $this->insert(array('user_images' => $num));
 		}
 
 		return $suc;
@@ -300,7 +317,7 @@ class user
 		$sql = 'UPDATE ' . $this->gallery_users_table . '
 			SET user_images = user_images ' . (($num > 0) ? (' + ' . $num) : (' - ' . abs($num))) . ',
 				user_last_update = ' . time() . '
-			WHERE ' . (($num < 0) ? ' user_images > ' . abs($num) . ' AND ' : '') . '
+			WHERE ' . (($num < 0) ? ' user_images >= ' . abs($num) . ' AND ' : '') . '
 				user_id = ' . $this->user_id;
 		$this->db->sql_query($sql);
 
@@ -329,19 +346,36 @@ class user
 			'user_last_update' => time(),
 		));
 
-		$this->db->sql_return_on_error(true);
-
 		$sql = 'INSERT INTO ' . $this->gallery_users_table . '
 			' . $this->db->sql_build_array('INSERT', $sql_ary);
-		$this->db->sql_query($sql);
-		$error = $this->db->get_sql_error_triggered();
+		// The driver exposes the current error mode, unlike the DBAL factory.
+		// Only change it if this INSERT needs to, even in a caller's transaction.
+		$enable_error_returns = empty($this->db->return_on_error);
+		if ($enable_error_returns)
+		{
+			$this->db->sql_return_on_error(true);
+		}
+		try
+		{
+			$error = !$this->db->sql_query($sql);
+		}
+		finally
+		{
+			if ($enable_error_returns)
+			{
+				$this->db->sql_return_on_error(false);
+			}
+		}
 
-		$this->db->sql_return_on_error(false);
-
+		if ($error)
+		{
+			$this->entry_exists = null;
+			return false;
+		}
 		$this->data = $sql_ary;
 		$this->entry_exists = true;
 
-		return ($error) ? false : true;
+		return true;
 	}
 
 	/**

@@ -98,5 +98,4 @@ $lang = array_merge($lang, [
 	'VIEWEXIFS_DEFAULT'			=> 'Voir les informations des images par défaut',
 
 	'GALLERY_CORE_NOT_FOUND'		=> 'L’extension phpBB Gallery Core doit d’abord être installée et activée.',
-	'EXTENSION_ENABLE_SUCCESS'		=> 'L’extension a été activée avec succès.',
 ]);

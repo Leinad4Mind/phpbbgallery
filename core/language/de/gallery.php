@@ -134,6 +134,7 @@ $lang = array_merge($lang, array(
 
 	'FULL_EDITOR_GALLERY' => 'Vollständiger Editor',
 
+	'GALLERY_DELETE_FILES_REMAIN' => 'Die Bilder wurden aus der Galerie gelöscht, aber einige Dateien konnten nicht vom Datenträger entfernt werden. Bitte kontaktiere die Administration.',
 	'GALLERY_IMAGE'  => 'Bild',
 	'GALLERY_IMAGES' => 'Bilder',
 	'GALLERY_TOOLS' => 'Galerie-Werkzeuge',
@@ -241,6 +242,9 @@ $lang = array_merge($lang, array(
 	'REPORT_IMAGE'        => 'Bild melden',
 	'RETURN_ALBUM'        => '%sZurück zum zuletzt besuchten Album%s',
 	'ROTATE_IMAGE'        => 'Bild drehen',
+	'ROTATE_IMAGE_ANGLE' => 'Ungültiger Drehwinkel. Wähle 90°, 180° oder 270°.',
+	'ROTATE_IMAGE_FUNCTION' => 'Das Drehen von Bildern ist nicht verfügbar. Versuche es erneut, ohne das Bild zu drehen.',
+	'ROTATE_IMAGE_MOVE_SEPARATELY' => 'Drehe das Bild und verschiebe es in getrennten Schritten in das persönliche Album.',
 	'ROTATE_LEFT'         => '90° links',
 	'ROTATE_NONE'         => 'nicht drehen',
 	'ROTATE_RIGHT'        => '90° rechts',
