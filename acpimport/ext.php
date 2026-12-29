@@ -46,21 +46,4 @@ class ext extends \phpbb\extension\base
 		// If here, core is either enabled or just enabled now
 		return true;
 	}
-
-	/**
-	* Perform additional tasks on extension enable
-	*
-	* @param mixed $old_state State returned by previous call of this method
-	* @return mixed Returns false after last step, otherwise temporary state
-	*/
-	public function enable_step($old_state)
-	{
-		if (empty($old_state))
-		{
-			$this->container->get('user')->add_lang_ext('phpbbgallery/acpimport', 'info_acp_gallery_import');
-			$this->container->get('template')->assign_var('L_EXTENSION_ENABLE_SUCCESS', $this->container->get('user')->lang['EXTENSION_ENABLE_SUCCESS']);
-		}
-
-		return parent::enable_step($old_state);
-	}
 }

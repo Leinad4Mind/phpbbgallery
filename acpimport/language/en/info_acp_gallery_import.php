@@ -30,19 +30,28 @@ $lang = array_merge($lang, [
 	'IMPORT_ALBUM'					=> 'Album to import images to:',
 	'IMPORT_DEBUG_MES'				=> '%1$s images imported. There are still %2$s images remaining.',
 	'IMPORT_DIR_EMPTY'				=> 'The folder %s is empty. You need to upload the images, before you can import them.',
+	'IMPORT_DIR_UNAVAILABLE'		=> 'Could not read the import directory. Check that the folder exists and that phpBB can access it.',
+	'IMPORT_FILE_FAILED'			=> 'Could not import “%s”.',
 	'IMPORT_FINISHED'				=> 'All %1$s images successful imported.',
-	'IMPORT_FINISHED_ERRORS'		=> '%1$s images were successful imported, but the following errors occurred:<br /><br />',
+	'IMPORT_FINISHED_ERRORS'		=> [
+		1 => '%1$d image imported. Some files could not be imported.<br /><br />',
+		2 => '%1$d images imported. Some files could not be imported.<br /><br />',
+	],
 	'IMPORT_MISSING_ALBUM'			=> 'Please select an album to import the images into.',
 	'IMPORT_SELECT'					=> 'Choose the images which you want to import. Successful uploaded images are deleted. All other images are still available.',
 	'IMPORT_SCHEMA_CREATED'			=> 'The import-schema was successfully created, please wait while the images get imported.',
+	'IMPORT_SCHEMA_FAILED'			=> 'Could not save the import. Check the import directory and try again.',
 	'IMPORT_USER'					=> 'Uploaded by',
 	'IMPORT_USER_EXP'				=> 'You can add the images to another user here.',
 	'IMPORT_USERS_PEGA'				=> 'Upload to users personal gallery.',
 
+	'IMPORT_AMBIGUOUS_FILENAME'		=> 'Several files in the import folder have the name “%s”. Move all but the file you want to another folder, then reload this page.',
+	'IMPORT_RESUMED_COUNT'			=> 'The old log cannot establish the previous total. The count includes only images imported since this batch resumed.',
+	'IMPORT_CHECK_STATUS'			=> 'The database did not confirm the import. Reload this page to check the batch and resume safely.',
+	'IMPORT_IN_PROGRESS'			=> 'This import batch is already being processed.',
 	'MISSING_IMPORT_SCHEMA'			=> 'The specified import-schema (%s) could not be found.',
 
 	'NO_FILE_SELECTED'				=> 'You need to select at least one file.',
 
 	'GALLERY_CORE_NOT_FOUND'		=> 'phpBB Gallery Core extension must be installed and enabled first.',
-	'EXTENSION_ENABLE_SUCCESS'		=> 'The extension has been enabled successfully.',
 ]);

@@ -31,19 +31,25 @@ $lang = array_merge($lang, [
 	'IMPORT_ALBUM'					=> 'Importer les images de l’album:',
 	'IMPORT_DEBUG_MES'				=> '%1$s images importées. Il y a encore %2$s images restantes.',
 	'IMPORT_DIR_EMPTY'				=> 'Le dossier %s est vide. Vous devez charger des images, avant de pouvoir les importer.',
+	'IMPORT_DIR_UNAVAILABLE'		=> 'Impossible de lire le dossier d’importation. Vérifiez que le dossier existe et que phpBB peut y accéder.',
+	'IMPORT_FILE_FAILED'			=> 'Impossible d’importer « %s ».',
 	'IMPORT_FINISHED'				=> 'Les %1$s images ont été importées avec succès.',
 	'IMPORT_FINISHED_ERRORS'		=> 'Les %1$s images ont été importées avec succès, mais les erreurs suivantes se sont produites :<br /><br />',
 	'IMPORT_MISSING_ALBUM'			=> 'Merci de sélectionner l’album où les images seront importées.',
 	'IMPORT_SELECT'					=> 'Choisissez les images que vous souhaitez importer. Les images chargées avec succès sont supprimées. Toutes les autres images sont encore disponibles.',
 	'IMPORT_SCHEMA_CREATED'			=> 'Le schéma d’importation a été créé avec succès. Merci de patienter pendant que les images sont importées.',
+	'IMPORT_SCHEMA_FAILED'			=> 'Impossible d’enregistrer l’importation. Vérifiez le dossier d’importation et réessayez.',
 	'IMPORT_USER'					=> 'Chargées par',
 	'IMPORT_USER_EXP'				=> 'Vous pouvez charger des images d’un autre utilisateur.',
 	'IMPORT_USERS_PEGA'				=> 'Charger pour les utilisateurs de la galerie personnelle.',
 
+	'IMPORT_AMBIGUOUS_FILENAME'		=> 'Plusieurs fichiers du dossier d’importation portent le nom « %s ». Déplacez les autres fichiers portant ce nom dans un autre dossier en ne gardant que celui à importer, puis rechargez cette page.',
+	'IMPORT_RESUMED_COUNT'			=> 'L’ancien journal ne permet pas de déterminer le total précédent. Seules les images importées depuis la reprise de ce lot sont comptées.',
+	'IMPORT_CHECK_STATUS'			=> 'La base de données n’a pas confirmé l’importation. Rechargez cette page pour vérifier le lot et reprendre l’importation en toute sécurité.',
+	'IMPORT_IN_PROGRESS'			=> 'Ce lot d’importation est déjà en cours de traitement.',
 	'MISSING_IMPORT_SCHEMA'			=> 'Le schéma d’importation spécifié (%s) n’a pas pu être trouvé.',
 
 	'NO_FILE_SELECTED'				=> 'Vous devez sélectionner au moins un fichier.',
 
 	'GALLERY_CORE_NOT_FOUND'		=> 'L’extension phpBB Gallery Core doit d’abord être installée et activée.',
-	'EXTENSION_ENABLE_SUCCESS'		=> 'L’extension a été activée avec succès.',
 ]);
