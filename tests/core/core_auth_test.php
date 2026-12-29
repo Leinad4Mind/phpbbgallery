@@ -201,28 +201,15 @@ class core_auth_test extends core_base
 	public function data_set_user_permissions()
 	{
 		return array(
-			array(
-				2, // User ID
-				5, // Group ID
-				//'0:0:0::-2:-3:2:3',
-				'0:0:0::-2:-3:3',
-				'18219007:0:0::1'
+			'admin' => array(
+				2, 5,
+				array(-2 => '0:0:0', -3 => '0:0:0', 1 => '18219007:0:0', 2 => '18219007:0:0', 3 => '0:0:0'),
 			),
-			/**
-			 * TODO: FIX THIS SHITY TEST BECOUSE IT'S SHIT!!!!!!
-			 **/
-			//array(
-			//	52, // User ID
-			//	2, // Group ID
-			//	'0:0:0::-2:-3:2:3',
-			//	'1312767:0:0::1'
-			//),
-			array(
-				53, // User ID
-				1, // Group ID
-				null,
-				null
+			'registered' => array(
+				52, 2,
+				array(-2 => '0:0:0', -3 => '0:0:0', 1 => '1312767:0:0', 2 => '0:0:0', 3 => '0:0:0'),
 			),
+			'missing' => array(53, 1, null),
 		);
 	}
 	/**
@@ -230,7 +217,7 @@ class core_auth_test extends core_base
 	*
 	* @dataProvider data_set_user_permissions
 	*/
-	public function test_set_user_permissions($user_id, $group_id, $expected1, $expected2)
+	public function test_set_user_permissions($user_id, $group_id, $expected)
 	{
 		$this->user->data['user_id'] = $user_id;
 		$this->user->data['group_id'] = $group_id;
@@ -238,11 +225,25 @@ class core_auth_test extends core_base
 		$sql = 'SELECT user_permissions FROM phpbb_gallery_users WHERE user_id = ' . $user_id;
 		$result = $this->db->sql_query($sql);
 		$row = $this->db->sql_fetchrow($result);
-		if ($expected1 !== null)
+		$this->db->sql_freeresult($result);
+		if ($expected === null)
 		{
-			$this->assertStringContainsString($expected1, $row['user_permissions']);
-			$this->assertStringContainsString($expected2, $row['user_permissions']);
+			$this->assertFalse($row);
+			return;
 		}
+
+		// Albums 2 and 3 share a left_id. SQL does not guarantee their relative order.
+		$permissions = array();
+		foreach (explode("\n", $row['user_permissions']) as $line)
+		{
+			list($bits, $albums) = explode('::', $line);
+			foreach (explode(':', $albums) as $album)
+			{
+				$this->assertArrayNotHasKey($album, $permissions);
+				$permissions[$album] = $bits;
+			}
+		}
+		$this->assertEquals($expected, $permissions);
 	}
 
 	/**

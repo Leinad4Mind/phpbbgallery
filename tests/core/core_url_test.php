@@ -197,11 +197,26 @@ class core_url_test extends core_base
         $this->assertStringContainsString($file . '.php', $result);
         $this->assertStringContainsString($sub_directory, $result);
         
-        // Test _file_exists - mock the file_exists function
-        $this->assertIsBool(@$this->url->_file_exists($file, $path, $sub_directory));
-        
-        // Skip _is_writable test as it requires filesystem access
-        // and proper mocking of phpbb_is_writable function
-        $this->markTestSkipped('_is_writable test requires filesystem access');
+        global $phpbb_filesystem;
+        $previous = $phpbb_filesystem;
+        $root = sys_get_temp_dir() . '/';
+        $url = new \phpbbgallery\core\url($this->template, $this->request, $this->config, $root, 'php');
+        $file = 'gallery_' . bin2hex(random_bytes(8));
+        $path = $root . $file . '.php';
+        $this->assertFalse($url->_file_exists($file, 'phpbb', ''));
+        $this->assertTrue(touch($path));
+        try
+        {
+            $phpbb_filesystem = new \phpbb\filesystem\filesystem();
+            $this->assertTrue($url->_file_exists($file, 'phpbb', ''));
+            $this->assertTrue($url->_is_writable($file, 'phpbb', ''));
+            // A regular file cannot act as the parent directory, even when running as root.
+            $this->assertFalse($url->_is_writable('child', 'phpbb', $file . '.php/'));
+        }
+        finally
+        {
+            $phpbb_filesystem = $previous;
+            unlink($path);
+        }
     }
 }
