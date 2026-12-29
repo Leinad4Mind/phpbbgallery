@@ -192,8 +192,8 @@ class cache
 
 	/**
 	 * Destroy interface for phpbb_cache destroy
-	 * @param $target
-	 * @param bool $subtarget
+	 * @param string $target Cache key
+	 * @param string|false $subtarget Table name for SQL cache invalidation, or false to clear only the key
 	 */
 	public function destroy($target, $subtarget = false)
 	{

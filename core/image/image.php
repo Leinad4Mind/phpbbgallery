@@ -939,7 +939,7 @@ class image
 	{
 		$names = $this->get_album_image_names($image_id_ary, $source_album_id);
 		$image_id_ary = array_keys($names);
-		if (!$image_id_ary || (int) $album_id === (int) $source_album_id)
+		if (empty($image_id_ary) || (int) $album_id === (int) $source_album_id)
 		{
 			return false;
 		}

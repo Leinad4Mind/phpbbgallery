@@ -245,7 +245,7 @@ class exif_listener implements EventSubscriberInterface
 			$exif = new \phpbbgallery\exif\exif($this->gallery_url->path('upload') . $event['image_data']['image_filename'], $event['image_id']);
 			$exif->interpret($event['image_data']['image_has_exif'], $event['image_data']['image_exif_data']);
 
-			if ($exif->data)
+			if (!empty($exif->data))
 			{
 				$exif->send_to_template($this->gallery_user->get_data('user_viewexif'));
 			}

@@ -53,8 +53,14 @@ if (isset($argv[1]) && $argv[1] === 'denied')
 	$tools = new rotation_fixture();
 	$tools->prepare($path);
 	// The operation must stop before the transaction or any preview invalidation.
-	$tools->gallery_config = new class
+	require dirname(__DIR__, 2) . '/core/config.php';
+	$tools->gallery_config = new class extends \phpbbgallery\core\config
 	{
+		public function __construct()
+		{
+			// This fixture runs without phpBB's configuration service.
+		}
+
 		public function get($key)
 		{
 			return $key === 'jpg_quality' ? 90 : 65536;
@@ -141,11 +147,33 @@ try
 	{
 		throw new RuntimeException('Clearing the read-only attribute must permit a retry');
 	}
-	echo "Rotation through directory alias and rejected replacement passed.\n";
 }
 finally
 {
-	@chmod($path, 0644);
-	@unlink($path);
-	@rmdir($dir);
+	$cleanup_errors = array();
+	if (is_file($path))
+	{
+		if (!@chmod($path, 0644))
+		{
+			$cleanup_errors[] = 'restore photo permissions';
+		}
+		if (!@unlink($path) && is_file($path))
+		{
+			$cleanup_errors[] = 'remove photo';
+		}
+	}
+	if (!@rmdir($dir))
+	{
+		$cleanup_errors[] = 'remove directory';
+	}
+	if (!empty($cleanup_errors))
+	{
+		// Let any earlier assertion failure propagate out of finally.
+		fwrite(STDERR, 'Cleanup failed in ' . $dir . ' (' . implode(', ', $cleanup_errors) . ')' . PHP_EOL);
+	}
 }
+if (!empty($cleanup_errors))
+{
+	exit(1);
+}
+echo "Rotation through directory alias and rejected replacement passed.\n";

@@ -201,7 +201,7 @@ class manage
 
 		$value = sprintf('%04d-%02d-%02d %02d:%02d', $parts[1], $parts[2], $parts[3], $parts[4], $parts[5]);
 		$date = \DateTimeImmutable::createFromFormat('!Y-m-d H:i', $value, $this->user->create_timezone());
-		if (!$date || $date->format('Y-m-d H:i') !== $value || $date->getTimestamp() < 0)
+		if ($date === false || $date->format('Y-m-d H:i') !== $value || $date->getTimestamp() < 0)
 		{
 			return false;
 		}
@@ -785,7 +785,7 @@ class manage
 	{
 		$album_data = $this->gallery_album->get_info($album_id);
 		$errors = array();
-		$log_action_images = $log_action_albums = $images_to_name = $subalbums_to_name = '';
+		$log_action_albums = $images_to_name = $subalbums_to_name = '';
 		$album_ids = array($album_id);
 
 		// Categories have no image controls and leaf albums have no child controls.

@@ -415,7 +415,7 @@ class upload
 			{
 				continue;
 			}
-			if (!$this->zip_entries && is_dir($current_dir . $file))
+			if (empty($this->zip_entries) && is_dir($current_dir . $file))
 			{
 				if (!$this->read_zip_folder($current_dir . $file . '/'))
 				{
@@ -741,7 +741,7 @@ class upload
 		$path = $this->file->get('destination_file');
 		clearstatcache(true, $path);
 		$size = @filesize($path);
-		if (!$size || !is_file($path))
+		if ($size === false || $size === 0 || !is_file($path))
 		{
 			$this->file->remove();
 			$this->new_error($this->language->lang('UPLOAD_ERROR', $this->file->get('uploadname'), $this->language->lang('INVALID_IMAGE')));

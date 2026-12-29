@@ -204,7 +204,7 @@ class upload
 			$process->set_username($this->user->data['username']);
 			$process->set_allow_comments($default_comments);
 			$process->upload_file(1);
-			if (!$process->images)
+			if (empty($process->images))
 			{
 				return new \Symfony\Component\HttpFoundation\JsonResponse(array(
 					'files'	=> array(
@@ -229,7 +229,7 @@ class upload
 
 			// Quick uploads have no second form. Clean up only unclaimed files from this request.
 			$failed = array_diff($process->images, $saved);
-			if ($failed && !$this->image->delete_orphans($failed))
+			if (!empty($failed) && !$this->image->delete_orphans($failed))
 			{
 				$process->new_error($this->language->lang('NO_WRITE_ACCESS'));
 			}
@@ -438,19 +438,19 @@ class upload
 				$saved = $this->finish_upload($album_id, $approved, $album_data['album_contest']);
 				$error = implode('<br />', $process->errors);
 				$process->images = array_diff($process->images, $saved);
-				if ($process->images)
+				if (!empty($process->images))
 				{
 					// A second request may already have published a failed claim.
 					// Only offer genuine pending rows, with the submitted form values.
 					$submitted = $process->image_data;
 					$process->get_images($process->generate_hidden_fields());
 					$process->image_data = array_intersect_key($submitted, $process->image_data);
-					if (!$saved && !$process->images)
+					if (empty($saved) && empty($process->images))
 					{
 						trigger_error('UPLOAD_NO_FILE');
 					}
 				}
-				if ($saved)
+				if (!empty($saved))
 				{
 					$key = $approved ? 'ALBUM_UPLOAD_SUCCESSFUL' : 'ALBUM_UPLOAD_NEED_APPROVAL';
 					$message = $error ? $this->language->lang($key . '_ERROR', $error) : $this->language->lang($key);
